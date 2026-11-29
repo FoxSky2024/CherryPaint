@@ -464,3 +464,22 @@ pub extern "C" fn cp_import(width: u32, height: u32) -> bool {
         s.engine.import_image(width, height, &data)
     })
 }
+
+/// Importa un pincel desde la imagen RGBA con código QR dejada en `cp_input`.
+/// Deja en la salida el nombre del pincel o el motivo del fallo.
+#[no_mangle]
+pub extern "C" fn cp_brush_import(width: u32, height: u32) -> bool {
+    with(|s| {
+        let data = std::mem::take(&mut s.input);
+        let result = s.engine.import_brush_image(&data, width as usize, height as usize);
+        let ok = result.is_ok();
+        s.out = result.map_or_else(|e| e.as_bytes().to_vec(), String::into_bytes);
+        ok
+    })
+}
+
+/// Giro de la vista, en grados.
+#[no_mangle]
+pub extern "C" fn cp_angle() -> f32 {
+    with(|s| s.engine.view.angle.to_degrees())
+}

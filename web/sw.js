@@ -1,5 +1,5 @@
 // Primero la red (para recibir actualizaciones); sin conexión, la copia local.
-const CACHE = 'rustpaint-v4';
+const CACHE = 'rustpaint-v5';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'rustpaint.wasm', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {

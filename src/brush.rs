@@ -30,6 +30,9 @@ pub struct Brush {
     pub angle: f32,
     /// Bordes sin suavizado.
     pub pixel: bool,
+    /// Largo de la punta afinada al empezar y al terminar el trazo (0 a 1).
+    pub taper_start: f32,
+    pub taper_end: f32,
 }
 
 impl Brush {
@@ -47,6 +50,8 @@ impl Brush {
         aspect: 1.0,
         angle: 0.0,
         pixel: false,
+        taper_start: 0.0,
+        taper_end: 0.0,
     };
 
     pub const PARAMS: usize = 12;
@@ -72,10 +77,28 @@ impl Brush {
     /// El 7 quedó libre (el estabilizador es global); se conserva para no
     /// cambiar el formato guardado. El parámetro 12 activa los bordes de píxel.
     pub const PIXEL: usize = 12;
+    pub const TAPER_START: usize = 13;
+    pub const TAPER_END: usize = 14;
+
+    /// Largo en píxeles de una punta afinada con el ajuste `amount`.
+    pub fn taper_length(&self, amount: f32) -> f32 {
+        amount * self.size * 15.0
+    }
 
     pub fn set(&mut self, i: usize, v: f32) {
         if i == Self::PIXEL {
             self.pixel = v > 0.5;
+            return;
+        }
+        if i == Self::TAPER_START || i == Self::TAPER_END {
+            if v.is_finite() {
+                let slot = if i == Self::TAPER_START {
+                    &mut self.taper_start
+                } else {
+                    &mut self.taper_end
+                };
+                *slot = v.clamp(0.0, 1.0);
+            }
             return;
         }
         if let Some((slot, lo, hi)) = self.slot(i) {
@@ -86,8 +109,11 @@ impl Brush {
     }
 
     pub fn get(mut self, i: usize) -> f32 {
-        if i == Self::PIXEL {
-            return self.pixel as u8 as f32;
+        match i {
+            Self::PIXEL => return self.pixel as u8 as f32,
+            Self::TAPER_START => return self.taper_start,
+            Self::TAPER_END => return self.taper_end,
+            _ => {}
         }
         self.slot(i).map_or(0.0, |s| *s.0)
     }
@@ -317,7 +343,9 @@ impl Dab {
 
 // ---- Biblioteca: los pinceles de fábrica, con sus cambios, y los propios ----
 
-const LIBRARY_MAGIC: &[u8; 4] = b"CPB1";
+const LIBRARY_MAGIC: &[u8; 4] = b"CPB2";
+/// Formato anterior, sin el afinado de las puntas.
+const LIBRARY_V1: &[u8; 4] = b"CPB1";
 
 #[derive(Clone, PartialEq, Debug)]
 pub struct Entry {
@@ -411,6 +439,9 @@ impl Library {
             for p in 0..Brush::PARAMS {
                 out.extend_from_slice(&e.brush.get(p).to_le_bytes());
             }
+            for amount in [e.brush.taper_start, e.brush.taper_end] {
+                out.extend_from_slice(&amount.to_le_bytes());
+            }
         }
         out
     }
@@ -425,7 +456,9 @@ impl Library {
             at += n;
             Ok::<_, &str>(part)
         };
-        if take(4)? != LIBRARY_MAGIC {
+        let magic = take(4)?;
+        let tapers = magic == LIBRARY_MAGIC;
+        if !tapers && magic != LIBRARY_V1 {
             return Err(BAD);
         }
         let count = u16::from_le_bytes(take(2)?.try_into().unwrap()) as usize;
@@ -450,6 +483,11 @@ impl Library {
             };
             for p in 0..Brush::PARAMS {
                 brush.set(p, f32::from_le_bytes(take(4)?.try_into().unwrap()));
+            }
+            if tapers {
+                for p in [Brush::TAPER_START, Brush::TAPER_END] {
+                    brush.set(p, f32::from_le_bytes(take(4)?.try_into().unwrap()));
+                }
             }
             match PRESETS.iter().position(|p| p.name == name) {
                 Some(i) => library.entries[i].brush = brush,

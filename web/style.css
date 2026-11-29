@@ -108,3 +108,4 @@ h2{font-size:18px}h3{font-size:13px;color:var(--muted);margin:14px 0 6px}
 #works small{color:var(--muted);font-size:11px}
 
 #toast{position:fixed;left:50%;top:calc(62px + env(safe-area-inset-top));transform:translateX(-50%);background:#000d;padding:10px 16px;border-radius:10px;z-index:3;width:max-content;max-width:90vw;pointer-events:none}
+#importBrush{width:100%;margin:8px 0 0}

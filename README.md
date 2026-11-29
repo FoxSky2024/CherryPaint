@@ -7,6 +7,8 @@ Es un proyecto independiente (el repositorio conserva el nombre CherryPaint). No
 ## Qué incluye
 
 - **Pinceles:** pluma, lápiz, marcador, aerógrafo, acuarela (simulada), caligrafía, spray, carboncillo, píxel, difuminar, borrador y borrador suave. Puedes ajustarlos con vista previa y crear, renombrar y eliminar pinceles propios.
+- **Pinceles compartidos por QR:** en el panel de pinceles, *Importar pincel desde imagen con QR* lee la imagen guardada en el teléfono (el lector de QR está escrito en Rust y funciona sin internet). El formato no está documentado: por ahora solo se reconocen el **nombre** y el **grosor**; lo demás queda como la pluma y se ajusta a mano. Las texturas no van dentro del código. Es para uso personal; los pinceles son de quienes los crearon.
+- **Puntas afinadas:** afinado al inicio y al final del trazo, ajustable en cada pincel (el final se aplica al levantar el dedo).
 - **Estabilizador global:** el mismo ajuste de fuerza para todos los pinceles, en dos modos: *en tiempo real* (el trazo sigue al dedo con arrastre) o *al terminar* (se suaviza al levantar el dedo).
 - **Herramientas:** relleno (con tolerancia y referencia a todas las capas), relleno de lazo, línea, rectángulo, elipse, gotero y simetría en espejo.
 - **Selección:** rectángulo, lazo y varita; seleccionar todo, invertir y quitar.
@@ -14,7 +16,7 @@ Es un proyecto independiente (el repositorio conserva el nombre CherryPaint). No
 - **Filtros:** invertir, escala de grises, brillo, contraste, saturación y desenfoque.
 - **Capas:** hasta 64, con recorte, alfa bloqueado, opacidad, 8 modos de mezcla, duplicar, ordenar y unir. Se puede importar una imagen como capa nueva.
 - **Galería:** crear, importar, abrir, renombrar, duplicar y eliminar lienzos (uno o varios). Se guardan solo en el dispositivo y automáticamente.
-- **Gestos:** toque con dos dedos para deshacer y pellizco para mover y acercar. Rechazo de palma con lápiz.
+- **Gestos:** toque con dos dedos para deshacer; con dos dedos se mueve, acerca y **gira** el lienzo a la vez (se ajusta solo cerca de 0°, 90°, 180° y 270°; el botón de ajustar lo endereza). Rechazo de palma con lápiz.
 - **Exportación:** PNG (con o sin fondo), JPG, PSD con capas y proyecto `.rustpaint` editable.
 
 Los cambios de selección no entran en el historial de deshacer.

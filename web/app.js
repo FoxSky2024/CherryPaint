@@ -156,9 +156,10 @@ for (const [id, op] of [['#undo', 0], ['#redo', 1]]) {
 // ---- Pinceles ----
 // [nombre, parámetro, mínimo, máximo]
 const PARAMS = [
-  ['Tamaño', 0, 1, 600], ['Opacidad', 1, 0.01, 1], ['Estabilizador', 7, 0, 0.95], ['Dureza', 2, 0, 1],
+  ['Tamaño', 0, 1, 600], ['Opacidad', 1, 0.01, 1], ['Dureza', 2, 0, 1],
   ['Separación', 3, 0.02, 2], ['Flujo', 4, 0.01, 1], ['Presión: tamaño', 5, 0, 1], ['Presión: opacidad', 6, 0, 1],
   ['Grano', 8, 0, 1], ['Dispersión', 9, 0, 4], ['Ancho de punta', 10, 0.05, 1], ['Ángulo de punta', 11, 0, 180],
+  ['Afinado al inicio', 13, 0, 1], ['Afinado al final', 14, 0, 1],
 ];
 const PIXEL_PARAM = 12;
 const text = () => new TextDecoder().decode(bytes());
@@ -347,7 +348,7 @@ for (const [label, param, min, max] of PARAMS) {
   row.innerHTML = `<span style="width:10em">${label}</span><input type="range">`;
   const input = row.querySelector('input');
   input.dataset.param = param;
-  Object.assign(input, { min, max, step: param === 0 ? 1 : 0.01 });
+  Object.assign(input, { min, max, step: param === 0 ? 0.1 : 0.01 });
   input.oninput = () => setParam(param, +input.value);
   $('#params').append(row);
 }
@@ -543,6 +544,49 @@ $('#imageInput').onchange = async (e) => {
   } catch (error) {
     console.error(error);
     toast('No se pudo leer esa imagen');
+  }
+};
+
+// Importar un pincel compartido: una imagen con su código QR.
+$('#importBrush').onclick = () => $('#qrInput').click();
+$('#qrInput').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file || busy) return;
+  busy = true;
+  toast('Leyendo el código…', 60000);
+  try {
+    const image = await createImageBitmap(file);
+    await new Promise((r) => setTimeout(r, 30));
+    let found = false;
+    let message = '';
+    // Primero reducida (más rápido); si no se lee, con más detalle.
+    let last = 0;
+    for (const side of [1600, 3200]) {
+      const fit = Math.min(1, side / Math.max(image.width, image.height));
+      if (fit === last) break;
+      last = fit;
+      const width = Math.max(1, Math.round(image.width * fit));
+      const height = Math.max(1, Math.round(image.height * fit));
+      const surface = Object.assign(document.createElement('canvas'), { width, height });
+      const context = surface.getContext('2d', { willReadFrequently: true });
+      context.drawImage(image, 0, 0, width, height);
+      sendInput(new Uint8Array(context.getImageData(0, 0, width, height).data.buffer));
+      found = Boolean(rust.cp_brush_import(width, height));
+      message = text();
+      if (found) break;
+    }
+    if (!found) return toast(`No se pudo importar: ${message}`, 6000);
+    const added = rust.cp_brush_selected();
+    selectBrush(added, false);
+    tab = 1;
+    brushesChanged();
+    toast(`"${message}" importado con grosor ${+rust.cp_brush_get(0).toFixed(1)}. El código solo permite reconocer nombre y grosor: ajusta lo demás con la flecha.`, 7000);
+  } catch (error) {
+    console.error(error);
+    toast('No se pudo leer esa imagen');
+  } finally {
+    busy = false;
   }
 };
 

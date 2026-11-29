@@ -15,6 +15,8 @@ const HISTORY_BYTES: usize = 192 << 20;
 const STABILIZER_REACH: f32 = 220.0;
 /// Puntos que se guardan como mucho para corregir un trazo al terminarlo.
 const MAX_PATH: usize = 20_000;
+/// A menos de estos grados de un ángulo recto, la vista queda recta.
+const SNAP_DEGREES: f32 = 4.0;
 const OUTSIDE: Rgba = [58, 58, 62, 255];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -22,6 +24,8 @@ pub struct View {
     pub x: f32,
     pub y: f32,
     pub scale: f32,
+    /// Giro en radianes, en el sentido de las agujas del reloj.
+    pub angle: f32,
 }
 
 impl View {
@@ -29,8 +33,40 @@ impl View {
     pub const MAX: f32 = 32.0;
 
     pub fn to_canvas(&self, sx: f32, sy: f32) -> (f32, f32) {
-        ((sx - self.x) / self.scale, (sy - self.y) / self.scale)
+        let (sin, cos) = self.angle.sin_cos();
+        let (dx, dy) = (sx - self.x, sy - self.y);
+        ((dx * cos + dy * sin) / self.scale, (dy * cos - dx * sin) / self.scale)
     }
+
+    pub fn to_screen(&self, x: f32, y: f32) -> (f32, f32) {
+        let (sin, cos) = self.angle.sin_cos();
+        let (x, y) = (x * self.scale, y * self.scale);
+        (x * cos - y * sin + self.x, x * sin + y * cos + self.y)
+    }
+}
+
+fn snap_angle(angle: f32) -> f32 {
+    let quarter = std::f32::consts::FRAC_PI_2;
+    let right = (angle / quarter).round() * quarter;
+    if (angle - right).abs() <= SNAP_DEGREES.to_radians() {
+        wrap_angle(right)
+    } else {
+        angle
+    }
+}
+
+/// Deja el ángulo entre -180 y 180 grados.
+fn wrap_angle(a: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    (a + PI).rem_euclid(TAU) - PI
+}
+
+/// Caja que envuelve las cuatro esquinas de una caja ya transformadas.
+fn bounds_of([x0, y0, x1, y1]: [f32; 4], f: impl Fn(f32, f32) -> (f32, f32)) -> [f32; 4] {
+    let corners = [f(x0, y0), f(x1, y0), f(x0, y1), f(x1, y1)];
+    corners.iter().fold([f32::MAX, f32::MAX, f32::MIN, f32::MIN], |a, p| {
+        [a[0].min(p.0), a[1].min(p.1), a[2].max(p.0), a[3].max(p.1)]
+    })
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -84,6 +120,11 @@ struct Stroke {
     target: (f32, f32, f32),
     last: (f32, f32, f32),
     travelled: f32,
+    /// Longitud ya pintada y, al rehacer el trazo, longitud total.
+    done: f32,
+    total: Option<f32>,
+    /// Puntos pintados en vivo, para poder afinar el final.
+    drawn: Vec<Point>,
     seed: u32,
     /// Color que arrastra el difuminador, una copia por lado del espejo.
     carry: [Vec<[f32; 4]>; 2],
@@ -130,6 +171,8 @@ pub struct Engine {
     /// `false` corrige mientras se dibuja; `true`, al levantar el dedo.
     pub stabilize_after: bool,
     pub view: View,
+    /// Giro acumulado por los dedos, antes de ajustarlo a los ángulos rectos.
+    twist: f32,
     /// Imagen RGBA lista para copiar a la pantalla.
     pub screen: Vec<u8>,
     screen_w: usize,
@@ -170,7 +213,9 @@ impl Engine {
                 x: 0.0,
                 y: 0.0,
                 scale: 1.0,
+                angle: 0.0,
             },
+            twist: 0.0,
             screen: Vec::new(),
             screen_w: 0,
             screen_h: 0,
@@ -236,6 +281,24 @@ impl Engine {
         added.is_some()
     }
 
+    /// Crea un pincel propio con los datos de un código QR compartido y lo
+    /// elige. Lo que el código no permite identificar queda como la pluma.
+    pub fn add_shared_brush(&mut self, payload: &[u8]) -> Result<String, &'static str> {
+        let shared = crate::ibis::parse(payload)?;
+        let mut brush = PRESETS[0].brush;
+        brush.set(0, shared.thickness);
+        let i = self.library.add(&shared.name, brush).ok_or("no caben más pinceles")?;
+        self.select_brush(i);
+        Ok(self.library.name(i).to_string())
+    }
+
+    /// Lo mismo, partiendo de la imagen RGBA que contiene el código.
+    pub fn import_brush_image(&mut self, rgba: &[u8], width: usize, height: usize) -> Result<String, &'static str> {
+        let payload = crate::qr::decode(rgba, width, height)
+            .ok_or("no se encontró un código QR legible; usa la imagen original, sin recortar el código")?;
+        self.add_shared_brush(&payload)
+    }
+
     pub fn rename_brush(&mut self, name: &str) -> bool {
         self.library.rename(self.selected, name)
     }
@@ -273,21 +336,37 @@ impl Engine {
             x: (sw - w * scale) / 2.0,
             y: (sh - h * scale) / 2.0,
             scale,
+            angle: 0.0,
         };
+        self.twist = 0.0;
     }
 
+    /// Mueve, acerca y gira la vista siguiendo dos dedos.
     pub fn pinch(&mut self, from: [(f32, f32); 2], to: [(f32, f32); 2]) {
         let mid = |p: [(f32, f32); 2]| ((p[0].0 + p[1].0) / 2.0, (p[0].1 + p[1].1) / 2.0);
         let dist = |p: [(f32, f32); 2]| (p[0].0 - p[1].0).hypot(p[0].1 - p[1].1);
         let scale = (self.view.scale * dist(to) / dist(from).max(1.0)).clamp(View::MIN, View::MAX);
+        let line = |p: [(f32, f32); 2]| (p[1].1 - p[0].1).atan2(p[1].0 - p[0].0);
         let m = mid(from);
         let anchor = self.view.to_canvas(m.0, m.1);
-        let t = mid(to);
-        self.view = View {
-            x: t.0 - anchor.0 * scale,
-            y: t.1 - anchor.1 * scale,
+        // Si algo más cambió el giro, se parte de lo que se ve.
+        if self.view.angle != snap_angle(self.twist) {
+            self.twist = self.view.angle;
+        }
+        // Con los dedos casi juntos la dirección no es fiable.
+        if dist(from) > 8.0 && dist(to) > 8.0 {
+            self.twist = wrap_angle(self.twist + wrap_angle(line(to) - line(from)));
+        }
+        let mut view = View {
+            x: 0.0,
+            y: 0.0,
             scale,
+            angle: snap_angle(self.twist),
         };
+        let moved = view.to_screen(anchor.0, anchor.1);
+        let t = mid(to);
+        (view.x, view.y) = (t.0 - moved.0, t.1 - moved.1);
+        self.view = view;
     }
 
     pub fn pick(&self, sx: f32, sy: f32) -> Option<[u8; 3]> {
@@ -322,7 +401,14 @@ impl Engine {
             shape,
             selection: self.selection.clone(),
             lock: self.doc.layers[self.doc.active].alpha_lock,
-            brush: self.brush,
+            brush: match shape {
+                Some(_) => Brush {
+                    taper_start: 0.0,
+                    taper_end: 0.0,
+                    ..self.brush
+                },
+                None => self.brush,
+            },
             color: self.color,
             layer: self.doc.active,
             before: HashMap::new(),
@@ -335,6 +421,9 @@ impl Engine {
             target: p,
             last: p,
             travelled: 0.0,
+            done: 0.0,
+            total: None,
+            drawn: Vec::new(),
             seed: 0,
             carry: Default::default(),
         };
@@ -383,10 +472,10 @@ impl Engine {
                 s.lead = blend(s.lead, to, k);
                 s.smooth = blend(s.smooth, s.lead, k);
                 let next = s.smooth;
-                self.segment(&mut s, next);
+                self.draw_to(&mut s, next);
             }
         } else {
-            self.segment(&mut s, to);
+            self.draw_to(&mut s, to);
         }
         self.stroke = Some(s);
     }
@@ -403,12 +492,22 @@ impl Engine {
                 s.path.push(s.target);
             }
             if s.path.len() > 2 {
-                self.redraw_smoothed(&mut s);
+                let path = smooth_path(&s.path, s.reach / 2.0);
+                self.redraw(&mut s, &path);
+            } else if s.brush.taper_end > 0.0 {
+                let path = std::mem::take(&mut s.path);
+                self.redraw(&mut s, &path);
             }
-        } else if s.reach > 0.0 && s.shape.is_none() {
-            // El trazo en vivo va retrasado: se completa hasta donde quedó el dedo.
-            let end = s.target;
-            self.segment(&mut s, end);
+        } else if s.shape.is_none() {
+            if s.reach > 0.0 {
+                // El trazo en vivo va retrasado: se completa hasta donde quedó el dedo.
+                let end = s.target;
+                self.draw_to(&mut s, end);
+            }
+            if s.brush.taper_end > 0.0 && !s.drawn.is_empty() {
+                let path = std::mem::take(&mut s.drawn);
+                self.redraw(&mut s, &path);
+            }
         }
         if !s.before.is_empty() {
             let layer = self.doc.layers[s.layer].id;
@@ -419,11 +518,23 @@ impl Engine {
         }
     }
 
-    /// Borra el trazo provisional y lo repite sobre el recorrido suavizado.
-    fn redraw_smoothed(&mut self, s: &mut Stroke) {
-        let path = smooth_path(&s.path, s.reach / 2.0);
+    /// Borra el trazo provisional y lo repite sobre `path`, ya con su largo
+    /// total conocido para poder afinar el final.
+    fn redraw(&mut self, s: &mut Stroke, path: &[Point]) {
         self.revert(s);
-        self.replay(s, &path);
+        s.total = Some(path.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum());
+        self.replay(s, path);
+    }
+
+    /// Avanza un trazo en vivo y recuerda el punto si luego habrá que rehacerlo.
+    fn draw_to(&mut self, s: &mut Stroke, to: Point) {
+        if s.brush.taper_end > 0.0 && s.shape.is_none() && !s.after && s.drawn.len() < MAX_PATH * 4 {
+            if s.drawn.is_empty() {
+                s.drawn.push(s.last);
+            }
+            s.drawn.push(to);
+        }
+        self.segment(s, to);
     }
 
     /// Quita lo que el trazo en curso ha pintado hasta ahora.
@@ -435,6 +546,8 @@ impl Engine {
         s.mask.clear();
         s.carry = Default::default();
         s.travelled = 0.0;
+        s.done = 0.0;
+        s.total = None;
         s.seed = 0;
     }
 
@@ -469,14 +582,24 @@ impl Engine {
         let mut n = 0;
         while at <= len && n < 20_000 {
             let t = (at / len).max(0.0);
-            self.stamp(s, (from.0 + dx * t, from.1 + dy * t, from.2 + (to.2 - from.2) * t));
-            at += step;
+            let along = s.done + len * t;
+            let point = (from.0 + dx * t, from.1 + dy * t, from.2 + (to.2 - from.2) * t);
+            self.stamp_at(s, point, along);
+            // En las puntas afinadas los sellos van más juntos para no dejar huecos.
+            at += (step * taper_factor(s, along)).max(0.5);
             n += 1;
         }
-        s.travelled = (s.travelled + len) % step;
+        // Lo que falta del último paso queda para el tramo siguiente.
+        s.travelled = if n == 0 { s.travelled + len } else { (step - (at - len)).max(0.0) };
+        s.done += len;
     }
 
-    fn stamp(&mut self, s: &mut Stroke, (mut x, mut y, p): (f32, f32, f32)) {
+    fn stamp(&mut self, s: &mut Stroke, point: Point) {
+        self.stamp_at(s, point, s.done);
+    }
+
+    /// `along` es la distancia desde el inicio del trazo.
+    fn stamp_at(&mut self, s: &mut Stroke, (mut x, mut y, p): Point, along: f32) {
         let b = s.brush;
         s.seed = s.seed.wrapping_add(1);
         if b.scatter > 0.0 {
@@ -484,7 +607,7 @@ impl Engine {
             x += r(1) * b.scatter * b.size;
             y += r(2) * b.scatter * b.size;
         }
-        let radius = b.size / 2.0 * (1.0 - b.pressure_size * (1.0 - p));
+        let radius = b.size / 2.0 * (1.0 - b.pressure_size * (1.0 - p)) * taper_factor(s, along);
         let alpha = b.flow * (1.0 - b.pressure_opacity * (1.0 - p));
         let sides = if self.mirror { 2 } else { 1 };
         for side in 0..sides {
@@ -899,12 +1022,12 @@ impl Engine {
             let a = pending?;
             // Un margen cubre el promedio de los niveles reducidos.
             let m = 1.0f32.max(16.0 * v.scale);
-            let sx = |c: u32, off: f32, extra: f32, max: usize| (c as f32 * v.scale + off + extra).clamp(0.0, max as f32);
+            let b = bounds_of(a.map(|c| c as f32), |x, y| v.to_screen(x, y));
             [
-                sx(a[0], v.x, -m, sw).floor() as usize,
-                sx(a[1], v.y, -m, sh).floor() as usize,
-                sx(a[2], v.x, m, sw).ceil() as usize,
-                sx(a[3], v.y, m, sh).ceil() as usize,
+                (b[0] - m).clamp(0.0, sw as f32).floor() as usize,
+                (b[1] - m).clamp(0.0, sh as f32).floor() as usize,
+                (b[2] + m).clamp(0.0, sw as f32).ceil() as usize,
+                (b[3] + m).clamp(0.0, sh as f32).ceil() as usize,
             ]
         };
         self.full = false;
@@ -917,35 +1040,37 @@ impl Engine {
         } else {
             ((1.0 / v.scale).log2().floor() as usize).min(LEVELS - 1)
         };
-        let map = |s: usize, off: f32, max: u32| {
-            let c = (s as f32 + 0.5 - off) / v.scale;
-            (c >= 0.0 && c < max as f32).then_some(c as u32)
-        };
-        let xs: Vec<Option<u32>> = (x0..x1).map(|s| map(s, v.x, self.doc.width)).collect();
-        let ys: Vec<Option<u32>> = (y0..y1).map(|s| map(s, v.y, self.doc.height)).collect();
 
         // Solo se recomponen los bloques que se ven.
-        let range = |it: &[Option<u32>]| {
-            let mut seen = it.iter().flatten().map(|c| c / TILE);
-            seen.next().map(|first| (first, seen.next_back().unwrap_or(first)))
-        };
-        if let (Some((c0, c1)), Some((r0, r1))) = (range(&xs), range(&ys)) {
-            for r in r0..=r1 {
-                for c in c0..=c1 {
+        let seen = bounds_of([x0, y0, x1, y1].map(|c| c as f32), |x, y| v.to_canvas(x, y));
+        let (w, h) = (self.doc.width as f32, self.doc.height as f32);
+        if seen[2] > 0.0 && seen[3] > 0.0 && seen[0] < w && seen[1] < h {
+            let first = |c: f32| c.max(0.0) as u32 / TILE;
+            let last = |c: f32, side: f32| c.min(side - 1.0) as u32 / TILE;
+            for r in first(seen[1])..=last(seen[3], h) {
+                for c in first(seen[0])..=last(seen[2], w) {
                     self.refresh((r * self.doc.cols + c) as usize);
                 }
             }
         }
 
+        // Cuánto avanza el punto del lienzo por cada píxel de pantalla.
+        let (sin, cos) = v.angle.sin_cos();
+        let (du, dv) = (cos / v.scale, -sin / v.scale);
         let side = T >> level;
-        for (row, cy) in ys.iter().enumerate() {
-            let start = ((y0 + row) * sw + x0) * 4;
+        for row in y0..y1 {
+            let (u0, v0) = v.to_canvas(0.5, row as f32 + 0.5);
+            let start = (row * sw + x0) * 4;
             let out = &mut self.screen[start..start + (x1 - x0) * 4];
-            for (px, cx) in out.chunks_exact_mut(4).zip(&xs) {
-                let (Some(cx), Some(cy)) = (cx, cy) else {
+            for (column, px) in (x0..x1).zip(out.chunks_exact_mut(4)) {
+                // Se calcula desde el borde de la pantalla para que el dibujado
+                // parcial dé exactamente los mismos píxeles que el completo.
+                let (u, down) = (u0 + du * column as f32, v0 + dv * column as f32);
+                if !(u >= 0.0 && down >= 0.0 && u < w && down < h) {
                     px.copy_from_slice(&OUTSIDE);
                     continue;
-                };
+                }
+                let (cx, cy) = (u as u32, down as u32);
                 let tile = ((cy / TILE) * self.doc.cols + cx / TILE) as usize;
                 match self.cache[tile].mips.get(level) {
                     Some(m) => {
@@ -956,7 +1081,7 @@ impl Engine {
                     }
                     None => px.copy_from_slice(&[255; 4]),
                 }
-                if !allowed(&self.selection, self.doc.width, *cx, *cy) {
+                if !allowed(&self.selection, self.doc.width, cx, cy) {
                     // Lo que queda fuera de la selección se ve atenuado.
                     for (c, tint) in px.iter_mut().zip([96u16, 80, 120]) {
                         *c = ((*c as u16 * 5 + tint * 3) / 8) as u8;
@@ -984,9 +1109,7 @@ impl Engine {
             Mode::Move => vec![first, last],
             _ => Vec::new(),
         };
-        line.iter()
-            .flat_map(|p| [p.0 * self.view.scale + self.view.x, p.1 * self.view.scale + self.view.y])
-            .collect()
+        line.iter().flat_map(|p| <[f32; 2]>::from(self.view.to_screen(p.0, p.1))).collect()
     }
 
     /// Miniatura cuadrada de una capa, en RGBA sin premultiplicar.
@@ -1010,6 +1133,21 @@ impl Engine {
 }
 
 type Point = (f32, f32, f32);
+
+/// Proporción del grosor en un punto del trazo según las puntas afinadas.
+fn taper_factor(s: &Stroke, along: f32) -> f32 {
+    let ramp = |distance: f32, amount: f32| {
+        let length = s.brush.taper_length(amount);
+        if length <= 0.0 {
+            1.0
+        } else {
+            (distance / length).clamp(0.08, 1.0)
+        }
+    };
+    let start = ramp(along, s.brush.taper_start);
+    let end = s.total.map_or(1.0, |total| ramp(total - along, s.brush.taper_end));
+    start.min(end)
+}
 
 fn allowed(selection: &Option<Rc<Vec<u8>>>, width: u32, x: u32, y: u32) -> bool {
     selection.as_ref().is_none_or(|m| m[y as usize * width as usize + x as usize] != 0)

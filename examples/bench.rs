@@ -56,6 +56,11 @@ fn main() {
         e.view.x += 3.0;
         e.render();
         println!("mover la vista: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+        let t = Instant::now();
+        e.view.angle = 0.6;
+        e.render();
+        println!("girar la vista: {:.1} ms", t.elapsed().as_secs_f64() * 1e3);
+        e.view.angle = 0.0;
         for (n, f) in [("PNG", 0), ("JPG", 1), ("PSD", 2), ("proyecto", 3)] {
             let t = Instant::now();
             let len = match f {
