@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<title>CherryPaint</title>
+<meta name="theme-color" content="#232327">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="bar">
+  <button data-sheet="file">Archivo</button>
+  <span class="grow"></span>
+  <button id="undo">Deshacer</button>
+  <button id="redo">Rehacer</button>
+  <button data-sheet="layers">Capas</button>
+</header>
+
+<main><canvas id="view" aria-label="Lienzo de dibujo"></canvas></main>
+
+<footer>
+  <label class="slider">Tamaño <input id="size" type="range" min="0" max="1000"><output id="sizeOut"></output></label>
+  <label class="slider">Opacidad <input id="opacity" type="range" min="1" max="100"><output id="opacityOut"></output></label>
+  <nav class="bar">
+    <button data-sheet="brushes" id="brushName">Pluma</button>
+    <button id="eraser" aria-pressed="false">Borrar</button>
+    <button id="picker" aria-pressed="false">Gotero</button>
+    <button id="mirror" aria-pressed="false">Espejo</button>
+    <button id="fit">Ajustar</button>
+    <button data-sheet="color" id="swatch" aria-label="Color"></button>
+  </nav>
+</footer>
+
+<section class="sheet" id="sheet-brushes" hidden>
+  <div class="head"><h2>Pinceles</h2><button data-close>Cerrar</button></div>
+  <div id="brushList" class="grid"></div>
+  <details><summary>Ajustes del pincel</summary><div id="params"></div>
+    <button id="resetBrush">Restablecer pincel</button></details>
+</section>
+
+<section class="sheet" id="sheet-color" hidden>
+  <div class="head"><h2>Color</h2><button data-close>Cerrar</button></div>
+  <div id="sv"><i></i></div>
+  <input id="hue" type="range" min="0" max="359" aria-label="Tono">
+  <label class="slider">Hex <input id="hex" maxlength="7" spellcheck="false"></label>
+  <div id="recent" class="swatches"></div>
+</section>
+
+<section class="sheet" id="sheet-layers" hidden>
+  <div class="head"><h2>Capas</h2><button data-close>Cerrar</button></div>
+  <ol id="layers"></ol>
+  <label class="slider">Opacidad de capa <input id="layerOpacity" type="range" min="0" max="100"></label>
+  <label class="slider">Mezcla
+    <select id="blend"><option value="0">Normal</option><option value="1">Multiplicar</option><option value="2">Trama</option><option value="3">Añadir</option></select></label>
+  <div class="grid">
+    <button data-op="0">Nueva</button><button data-op="1">Duplicar</button>
+    <button data-op="5">Subir</button><button data-op="6">Bajar</button>
+    <button data-op="4">Unir abajo</button><button data-op="3">Vaciar</button>
+    <button data-op="2">Eliminar</button>
+  </div>
+</section>
+
+<section class="sheet" id="sheet-file" hidden>
+  <div class="head"><h2>Archivo</h2><button data-close>Cerrar</button></div>
+  <h3>Exportar imagen</h3>
+  <div class="grid">
+    <button data-export="0">PNG</button><button data-export="0" data-transparent>PNG sin fondo</button>
+    <button data-export="1">JPG</button><button data-export="2">PSD con capas</button>
+  </div>
+  <h3>Proyecto</h3>
+  <div class="grid"><button data-export="3">Guardar proyecto</button><button id="open">Abrir proyecto</button></div>
+  <input id="openInput" type="file" accept=".cherry" hidden>
+  <h3>Lienzo nuevo</h3>
+  <div class="grid">
+    <button data-new="1080x1440">1080 × 1440</button><button data-new="2048x2048">2048 × 2048</button>
+    <button data-new="2480x3508">A4 a 300 ppp</button><button data-new="4096x4096">4096 × 4096</button>
+  </div>
+</section>
+
+<p id="toast" role="status" hidden></p>
+<script type="module" src="app.js"></script>
+</body>
+</html>
