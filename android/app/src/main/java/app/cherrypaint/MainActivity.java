@@ -123,6 +123,15 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        // La interfaz decide: cerrar un panel, volver a la galería o salir.
+        web.evaluateJavascript("Boolean(window.cherryBack && window.cherryBack())", handled -> {
+            if (!"true".equals(handled)) finish();
+        });
+    }
+
+    @Override
     protected void onPause() {
         // Autoguardado antes de pasar a segundo plano.
         web.evaluateJavascript("window.cherryAutosave && window.cherryAutosave()", null);

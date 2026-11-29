@@ -1,11 +1,12 @@
 //! Interfaz con el navegador mediante funciones C, sin wasm-bindgen.
 //! WebAssembly usa un solo hilo, así que el motor vive en una variable local.
 
-use crate::brush::PRESETS;
+use crate::brush::{Kind, Library};
 use crate::color::{hsv_to_rgb, rgb_to_hsv};
 use crate::doc::{Blend, Doc};
 use crate::engine::{Engine, Rect};
 use crate::export;
+use crate::input::{Action, Phase, Tool, Touch};
 use std::cell::RefCell;
 
 struct State {
@@ -92,31 +93,80 @@ pub extern "C" fn cp_zoom() -> f32 {
     with(|s| s.engine.view.scale)
 }
 
-#[allow(clippy::too_many_arguments)]
+/// Fase: 0 apoyar, 1 mover, 2 levantar, 3 cancelar.
+/// Devuelve 0 nada, 1 terminó un trazo, 2 se deshizo con dos dedos.
 #[no_mangle]
-pub extern "C" fn cp_pinch(ax: f32, ay: f32, bx: f32, by: f32, cx: f32, cy: f32, dx: f32, dy: f32) {
-    with(|s| s.engine.pinch([(ax, ay), (bx, by)], [(cx, cy), (dx, dy)]))
-}
-
-/// 0 apoyar, 1 mover, 2 levantar, 3 cancelar.
-#[no_mangle]
-pub extern "C" fn cp_pointer(kind: u32, x: f32, y: f32, pressure: f32) {
-    with(|s| match kind {
-        0 => s.engine.pointer_down(x, y, pressure),
-        1 => s.engine.pointer_move(x, y, pressure),
-        2 => s.engine.pointer_up(),
-        _ => s.engine.pointer_cancel(),
+pub extern "C" fn cp_touch(phase: u32, id: i32, pen: bool, x: f32, y: f32, pressure: f32, ms: f64) -> u32 {
+    let phase = match phase {
+        0 => Phase::Down,
+        1 => Phase::Move,
+        2 => Phase::Up,
+        _ => Phase::Cancel,
+    };
+    let tool = if pen { Tool::Pen } else { Tool::Finger };
+    with(|s| {
+        match s.engine.touch(Touch {
+            phase,
+            id,
+            tool,
+            x,
+            y,
+            pressure,
+            ms,
+        }) {
+            Action::None => 0,
+            Action::Painted => 1,
+            Action::Undone => 2,
+        }
     })
 }
 
 #[no_mangle]
+pub extern "C" fn cp_touch_slop(pixels: f32) {
+    with(|s| s.engine.set_touch_slop(pixels))
+}
+
+#[no_mangle]
+pub extern "C" fn cp_touch_reset() {
+    with(|s| s.engine.reset_touches())
+}
+
+#[no_mangle]
+pub extern "C" fn cp_touching() -> bool {
+    with(|s| s.engine.is_touching())
+}
+
+// ---- Pinceles ----
+
+#[no_mangle]
 pub extern "C" fn cp_brush_count() -> u32 {
-    PRESETS.len() as u32
+    with(|s| s.engine.library.entries.len() as u32)
 }
 
 #[no_mangle]
 pub extern "C" fn cp_brush_name(i: u32) {
-    with(|s| s.out = PRESETS.get(i as usize).map_or(Vec::new(), |p| p.name.as_bytes().to_vec()))
+    with(|s| s.out = s.engine.library.name(i as usize).as_bytes().to_vec())
+}
+
+#[no_mangle]
+pub extern "C" fn cp_brush_selected() -> u32 {
+    with(|s| s.engine.selected as u32)
+}
+
+#[no_mangle]
+pub extern "C" fn cp_brush_custom(i: u32) -> bool {
+    with(|s| s.engine.library.is_custom(i as usize))
+}
+
+#[no_mangle]
+pub extern "C" fn cp_brush_erases(i: u32) -> bool {
+    with(|s| {
+        s.engine
+            .library
+            .entries
+            .get(i as usize)
+            .is_some_and(|e| e.brush.kind == Kind::Erase)
+    })
 }
 
 #[no_mangle]
@@ -126,12 +176,77 @@ pub extern "C" fn cp_brush_select(i: u32) {
 
 #[no_mangle]
 pub extern "C" fn cp_brush_set(param: u32, value: f32) {
-    with(|s| s.engine.brush.set(param as usize, value))
+    with(|s| s.engine.set_param(param as usize, value))
 }
 
 #[no_mangle]
 pub extern "C" fn cp_brush_get(param: u32) -> f32 {
     with(|s| s.engine.brush.get(param as usize))
+}
+
+/// Texto que el navegador dejó en el espacio de `cp_input`.
+fn take_text(s: &mut State) -> String {
+    String::from_utf8_lossy(&std::mem::take(&mut s.input)).into_owned()
+}
+
+#[no_mangle]
+pub extern "C" fn cp_brush_duplicate() -> bool {
+    with(|s| {
+        let name = take_text(s);
+        s.engine.duplicate_brush(&name)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn cp_brush_rename() -> bool {
+    with(|s| {
+        let name = take_text(s);
+        s.engine.rename_brush(&name)
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn cp_brush_delete() -> bool {
+    with(|s| s.engine.delete_brush())
+}
+
+#[no_mangle]
+pub extern "C" fn cp_brush_reset() {
+    with(|s| s.engine.reset_brush())
+}
+
+#[no_mangle]
+pub extern "C" fn cp_brush_preview(i: u32, width: u32, height: u32) {
+    with(|s| s.out = s.engine.library.preview(i as usize, width.clamp(16, 640), height.clamp(16, 200)))
+}
+
+#[no_mangle]
+pub extern "C" fn cp_library_save() {
+    with(|s| s.out = s.engine.library.save())
+}
+
+#[no_mangle]
+pub extern "C" fn cp_library_load() -> bool {
+    with(|s| {
+        let data = std::mem::take(&mut s.input);
+        match Library::load(&data) {
+            Ok(library) => {
+                s.engine.set_library(library);
+                true
+            }
+            Err(_) => false,
+        }
+    })
+}
+
+/// Miniatura del lienzo: ancho y alto (2 bytes cada uno) seguidos del RGBA.
+#[no_mangle]
+pub extern "C" fn cp_doc_thumbnail(side: u32) {
+    with(|s| {
+        let (w, h, pixels) = export::thumbnail(&s.engine.doc, side.min(512));
+        s.out = [(w as u16).to_le_bytes(), (h as u16).to_le_bytes()].concat();
+        s.out.extend(pixels);
+    })
 }
 
 #[no_mangle]

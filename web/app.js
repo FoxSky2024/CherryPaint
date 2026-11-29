@@ -1,5 +1,5 @@
 // Puente mínimo con el navegador: eventos, pantalla y archivos.
-// Pintura, capas, historial, color, vista y exportación viven en Rust (src/).
+// Pintura, gestos, pinceles, capas, historial, color y exportación viven en Rust (src/).
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
@@ -27,6 +27,7 @@ function toast(text, ms = 2500) {
 
 // ---- Pantalla ----
 const canvas = $('#view');
+const editor = $('#editor');
 const ctx = canvas.getContext('2d', { alpha: false });
 let ratio = 1;
 let scheduled = false;
@@ -50,88 +51,62 @@ new ResizeObserver(() => {
   const box = canvas.getBoundingClientRect();
   canvas.width = Math.max(1, Math.round(box.width * ratio));
   canvas.height = Math.max(1, Math.round(box.height * ratio));
+  if (editor.hidden) return;
   rust.cp_screen(canvas.width, canvas.height);
+  rust.cp_touch_slop(12 * ratio);
   if (!fitted) rust.cp_fit();
   fitted = true;
   draw();
 }).observe(canvas);
 
-// ---- Dedos y lápiz ----
-const fingers = new Map();
-let drawing = null; // { id, type, since }
-let gesture = false;
+// ---- Dedos y lápiz: Rust decide si pintan, mueven la vista o deshacen ----
+const pointers = new Set();
 let picking = false;
-let dirty = false;
 
 const point = (e) => {
   const box = canvas.getBoundingClientRect();
   return { x: ((e.clientX - box.left) * canvas.width) / box.width, y: ((e.clientY - box.top) * canvas.height) / box.height };
 };
 // Solo el lápiz informa una presión útil; dedo y ratón pintan a presión completa.
-const pressure = (e) => (e.pointerType === 'pen' ? e.pressure : 1);
+const send = (phase, e, sample = e) => {
+  const p = point(sample);
+  const pen = e.pointerType === 'pen';
+  return rust.cp_touch(phase, e.pointerId, pen, p.x, p.y, pen ? sample.pressure : 1, sample.timeStamp);
+};
+function react(action) {
+  draw();
+  if (action === 0) return;
+  if (action === 2) toast('Deshacer', 700);
+  markChanged();
+  refreshHistory();
+}
 
 canvas.addEventListener('pointerdown', (e) => {
   e.preventDefault();
+  if (busy) return;
   closeSheets();
-  if (drawing?.type === 'pen' && e.pointerType === 'touch') return; // rechazo de palma
-  canvas.setPointerCapture(e.pointerId);
-  const p = point(e);
-  fingers.set(e.pointerId, p);
-  if (fingers.size > 1) {
-    if (drawing) {
-      // Un segundo dedo enseguida significa gesto, no trazo.
-      rust.cp_pointer(performance.now() - drawing.since < 300 ? 3 : 2, 0, 0, 0);
-      drawing = null;
-      draw();
-      refreshHistory();
-    }
-    gesture = true;
-    return;
-  }
-  if (gesture) return;
   if (picking) {
+    const p = point(e);
     const color = rust.cp_pick(p.x, p.y);
     if (color >= 0) setColor(color);
     setPicking(false);
     return;
   }
-  drawing = { id: e.pointerId, type: e.pointerType, since: performance.now() };
-  rust.cp_pointer(0, p.x, p.y, pressure(e));
-  draw();
+  canvas.setPointerCapture(e.pointerId);
+  pointers.add(e.pointerId);
+  react(send(0, e));
 });
 
 canvas.addEventListener('pointermove', (e) => {
-  if (!fingers.has(e.pointerId)) return;
-  const old = [...fingers.values()].slice(0, 2);
-  fingers.set(e.pointerId, point(e));
-  if (gesture) {
-    if (fingers.size >= 2) {
-      const [a, b] = old;
-      const [c, d] = [...fingers.values()];
-      rust.cp_pinch(a.x, a.y, b.x, b.y, c.x, c.y, d.x, d.y);
-      draw();
-    }
-    return;
-  }
-  if (drawing?.id !== e.pointerId) return;
+  if (!pointers.has(e.pointerId)) return;
   const events = e.getCoalescedEvents?.() ?? [];
-  for (const sample of events.length ? events : [e]) {
-    const p = point(sample);
-    rust.cp_pointer(1, p.x, p.y, pressure(sample));
-  }
+  for (const sample of events.length ? events : [e]) send(1, e, sample);
   draw();
 });
 
 function release(e) {
-  if (!fingers.delete(e.pointerId)) return;
-  if (drawing?.id === e.pointerId) {
-    rust.cp_pointer(e.type === 'pointercancel' ? 3 : 2, 0, 0, 0);
-    drawing = null;
-    dirty = true;
-    draw();
-    refreshHistory();
-  }
-  if (!fingers.size) gesture = false;
+  if (!pointers.delete(e.pointerId)) return;
+  react(send(e.type === 'pointercancel' ? 3 : 2, e));
 }
 canvas.addEventListener('pointerup', release);
 canvas.addEventListener('pointercancel', release);
@@ -143,7 +118,7 @@ function refreshHistory() {
 for (const [id, op] of [['#undo', 0], ['#redo', 1]]) {
   $(id).onclick = () => {
     rust.cp_history(op);
-    dirty = true;
+    markChanged();
     draw();
     refreshHistory();
     refreshLayers();
@@ -151,26 +126,50 @@ for (const [id, op] of [['#undo', 0], ['#redo', 1]]) {
 }
 
 // ---- Pinceles ----
+// [nombre, parámetro, mínimo, máximo]
 const PARAMS = [
-  ['Dureza', 2, 0, 1], ['Separación', 3, 0.02, 2], ['Flujo', 4, 0.01, 1], ['Presión: tamaño', 5, 0, 1],
-  ['Presión: opacidad', 6, 0, 1], ['Estabilizador', 7, 0, 0.95], ['Grano', 8, 0, 1], ['Dispersión', 9, 0, 4],
-  ['Punta plana', 10, 1, 0.05], ['Ángulo de punta', 11, 0, 180],
+  ['Tamaño', 0, 1, 600], ['Opacidad', 1, 0.01, 1], ['Estabilizador', 7, 0, 0.95], ['Dureza', 2, 0, 1],
+  ['Separación', 3, 0.02, 2], ['Flujo', 4, 0.01, 1], ['Presión: tamaño', 5, 0, 1], ['Presión: opacidad', 6, 0, 1],
+  ['Grano', 8, 0, 1], ['Dispersión', 9, 0, 4], ['Ancho de punta', 10, 0.05, 1], ['Ángulo de punta', 11, 0, 180],
 ];
-const names = Array.from({ length: rust.cp_brush_count() }, (_, i) => {
-  rust.cp_brush_name(i);
-  return new TextDecoder().decode(bytes());
-});
-const saved = new Map(); // ajustes de cada pincel
-let current = 0;
+const PIXEL_PARAM = 12;
+const text = () => new TextDecoder().decode(bytes());
+const brushName = (i) => { rust.cp_brush_name(i); return text(); };
 let lastPaint = 0;
-const eraser = names.indexOf('Borrador');
+
+function paintPreview(target, i) {
+  rust.cp_brush_preview(i, target.width, target.height);
+  const pixels = new Uint8ClampedArray(bytes().slice().buffer);
+  target.getContext('2d').putImageData(new ImageData(pixels, target.width, target.height), 0, 0);
+}
+
+const thumbs = [];
+function buildBrushList() {
+  thumbs.length = 0;
+  $('#brushList').replaceChildren(...Array.from({ length: rust.cp_brush_count() }, (_, i) => {
+    const b = document.createElement('button');
+    const sample = Object.assign(document.createElement('canvas'), { width: 160, height: 44 });
+    thumbs.push(sample);
+    b.append(sample, brushName(i));
+    b.onclick = () => selectBrush(i);
+    return b;
+  }));
+  thumbs.forEach(paintPreview);
+}
+
+let previewTimer;
+function refreshPreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(() => {
+    const i = rust.cp_brush_selected();
+    paintPreview($('#preview'), i);
+    if (thumbs[i]) paintPreview(thumbs[i], i);
+  }, 60);
+}
 
 function selectBrush(i) {
-  saved.set(current, Array.from({ length: 12 }, (_, p) => rust.cp_brush_get(p)));
-  current = i;
   rust.cp_brush_select(i);
-  saved.get(i)?.forEach((v, p) => rust.cp_brush_set(p, v));
-  if (!names[i].startsWith('Borrador')) lastPaint = i;
+  if (!rust.cp_brush_erases(i)) lastPaint = i;
   setPicking(false);
   syncBrush();
 }
@@ -178,41 +177,82 @@ function selectBrush(i) {
 // El tamaño usa escala exponencial para afinar bien los pinceles pequeños.
 const toSize = (v) => Math.round(Math.pow(600, v / 1000));
 function syncBrush() {
+  const current = rust.cp_brush_selected();
   const size = rust.cp_brush_get(0);
   const opacity = rust.cp_brush_get(1);
+  const stabilizer = Math.round(rust.cp_brush_get(7) * 100);
   $('#size').value = (1000 * Math.log(size)) / Math.log(600);
   $('#sizeOut').value = Math.round(size);
   $('#opacity').value = opacity * 100;
   $('#opacityOut').value = Math.round(opacity * 100) + '%';
-  $('#brushName').textContent = names[current];
-  $('#eraser').setAttribute('aria-pressed', names[current].startsWith('Borrador'));
+  $('#stabilizer').value = stabilizer;
+  $('#stabilizerOut').value = stabilizer + '%';
+  $('#brushName').textContent = brushName(current);
+  $('#eraser').setAttribute('aria-pressed', Boolean(rust.cp_brush_erases(current)));
   $$('#brushList button').forEach((b, i) => b.classList.toggle('on', i === current));
   for (const input of $$('#params input')) input.value = rust.cp_brush_get(+input.dataset.param);
+  $('#pixelEdge').checked = rust.cp_brush_get(PIXEL_PARAM) > 0.5;
+  const custom = Boolean(rust.cp_brush_custom(current));
+  $('#renameBrush').hidden = $('#deleteBrush').hidden = !custom;
+  $('#resetBrush').hidden = custom;
+  refreshPreview();
 }
-$('#brushList').append(...names.map((name, i) => {
-  const b = document.createElement('button');
-  b.textContent = name;
-  b.onclick = () => selectBrush(i);
-  return b;
-}));
+
+function setParam(param, value) {
+  rust.cp_brush_set(param, value);
+  syncBrush();
+  saveLibrarySoon();
+}
 for (const [label, param, min, max] of PARAMS) {
   const row = document.createElement('label');
   row.className = 'slider';
-  row.innerHTML = `<span>${label}</span><input type="range" step="0.01">`;
+  row.innerHTML = `<span>${label}</span><input type="range">`;
   const input = row.querySelector('input');
   input.dataset.param = param;
-  // "Punta plana" va al revés: a la derecha, punta más estrecha.
-  if (min > max) {
-    input.style.direction = 'rtl';
-    Object.assign(input, { min: max, max: min });
-  } else Object.assign(input, { min, max });
-  input.oninput = () => rust.cp_brush_set(param, +input.value);
+  Object.assign(input, { min, max, step: param === 0 ? 1 : 0.01 });
+  input.oninput = () => setParam(param, +input.value);
   $('#params').append(row);
 }
-$('#size').oninput = (e) => { rust.cp_brush_set(0, toSize(+e.target.value)); $('#sizeOut').value = toSize(+e.target.value); };
-$('#opacity').oninput = (e) => { rust.cp_brush_set(1, e.target.value / 100); $('#opacityOut').value = e.target.value + '%'; };
-$('#resetBrush').onclick = () => { rust.cp_brush_select(current); syncBrush(); };
-$('#eraser').onclick = () => selectBrush(names[current].startsWith('Borrador') ? lastPaint : eraser);
+$('#size').oninput = (e) => setParam(0, toSize(+e.target.value));
+$('#opacity').oninput = (e) => setParam(1, e.target.value / 100);
+$('#stabilizer').oninput = (e) => setParam(7, e.target.value / 100);
+$('#pixelEdge').onchange = (e) => setParam(PIXEL_PARAM, e.target.checked ? 1 : 0);
+
+function sendInput(data) {
+  const at = rust.cp_input(data.length) >>> 0;
+  new Uint8Array(rust.memory.buffer, at, data.length).set(data);
+}
+function brushesChanged() {
+  buildBrushList();
+  syncBrush();
+  saveLibrarySoon();
+}
+$('#copyBrush').onclick = () => {
+  const name = prompt('Nombre del pincel nuevo', `${brushName(rust.cp_brush_selected())} (copia)`);
+  if (name === null) return;
+  sendInput(new TextEncoder().encode(name));
+  if (rust.cp_brush_duplicate()) brushesChanged();
+  else toast('Escribe un nombre. El máximo es de 200 pinceles.');
+};
+$('#renameBrush').onclick = () => {
+  const name = prompt('Nuevo nombre', brushName(rust.cp_brush_selected()));
+  if (name === null) return;
+  sendInput(new TextEncoder().encode(name));
+  if (rust.cp_brush_rename()) brushesChanged();
+  else toast('Escribe un nombre');
+};
+$('#deleteBrush').onclick = () => {
+  if (!confirm(`¿Eliminar el pincel "${brushName(rust.cp_brush_selected())}"?`)) return;
+  rust.cp_brush_delete();
+  lastPaint = 0;
+  brushesChanged();
+};
+$('#resetBrush').onclick = () => { rust.cp_brush_reset(); brushesChanged(); };
+$('#eraser').onclick = () => {
+  if (rust.cp_brush_erases(rust.cp_brush_selected())) return selectBrush(lastPaint);
+  const count = rust.cp_brush_count();
+  for (let i = 0; i < count; i++) if (rust.cp_brush_erases(i)) return selectBrush(i);
+};
 $('#mirror').onclick = (e) => {
   const on = e.currentTarget.getAttribute('aria-pressed') !== 'true';
   e.currentTarget.setAttribute('aria-pressed', on);
@@ -296,13 +336,13 @@ function refreshLayers() {
   $('#blend').value = rust.cp_layer_get(active, 2);
 }
 function changed() {
-  dirty = true;
+  markChanged();
   draw();
   refreshHistory();
   refreshLayers();
 }
 for (const b of $$('[data-op]')) b.onclick = () => { rust.cp_layer_op(+b.dataset.op); changed(); };
-$('#layerOpacity').oninput = (e) => { rust.cp_layer_set(rust.cp_info(3), 1, e.target.value / 100); dirty = true; draw(); };
+$('#layerOpacity').oninput = (e) => { rust.cp_layer_set(rust.cp_info(3), 1, e.target.value / 100); markChanged(); draw(); };
 $('#blend').onchange = (e) => { rust.cp_layer_set(rust.cp_info(3), 2, +e.target.value); changed(); };
 
 // ---- Archivos ----
@@ -346,55 +386,280 @@ for (const b of $$('[data-export]')) {
 }
 
 function load(data) {
-  const at = rust.cp_input(data.length) >>> 0;
-  new Uint8Array(rust.memory.buffer, at, data.length).set(data);
+  sendInput(data);
   return Boolean(rust.cp_load());
 }
-$('#open').onclick = () => $('#openInput').click();
-$('#openInput').onchange = async (e) => {
-  const file = e.target.files[0];
-  e.target.value = '';
-  if (!file || (dirty && !confirm('Se reemplazará el dibujo actual. ¿Continuar?'))) return;
-  if (load(new Uint8Array(await file.arrayBuffer()))) { closeSheets(); changed(); }
-  else toast('Ese archivo no es un proyecto válido de CherryPaint');
-};
-for (const b of $$('[data-new]')) {
-  b.onclick = () => {
-    if (!confirm('El dibujo actual se reemplazará. Guarda el proyecto antes si quieres conservarlo. ¿Continuar?')) return;
-    rust.cp_new(...b.dataset.new.split('x').map(Number));
-    closeSheets();
-    changed();
-  };
-}
 
-// ---- Autoguardado: el móvil puede cerrar la app en segundo plano ----
-function store(mode, action) {
+// ---- Almacenamiento local ----
+// "works" guarda la ficha de cada lienzo; "data", sus capas.
+const database = new Promise((resolve, reject) => {
+  const open = indexedDB.open('cherrypaint', 2);
+  open.onupgradeneeded = () => {
+    const db = open.result;
+    if (!db.objectStoreNames.contains('works')) db.createObjectStore('works', { keyPath: 'id' });
+    if (!db.objectStoreNames.contains('data')) db.createObjectStore('data');
+    if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings');
+  };
+  open.onsuccess = () => resolve(open.result);
+  open.onerror = () => reject(open.error);
+});
+async function transaction(stores, mode, action) {
+  const db = await database;
   return new Promise((resolve, reject) => {
-    const open = indexedDB.open('cherrypaint', 1);
-    open.onupgradeneeded = () => open.result.createObjectStore('drawing');
-    open.onerror = () => reject(open.error);
-    open.onsuccess = () => {
-      const tx = open.result.transaction('drawing', mode);
-      const request = action(tx.objectStore('drawing'));
-      tx.oncomplete = () => { open.result.close(); resolve(request.result); };
-      tx.onerror = () => reject(tx.error);
-    };
+    const tx = db.transaction(stores, mode);
+    const request = action((name) => tx.objectStore(name));
+    tx.oncomplete = () => resolve(request?.result);
+    tx.onabort = tx.onerror = () => reject(tx.error);
   });
 }
-let ready = false;
-async function autosave() {
-  if (!ready || !dirty || drawing) return;
-  dirty = false;
+const putWork = (meta, data) => transaction(['works', 'data'], 'readwrite', (store) => {
+  store('works').put(meta);
+  store('data').put(data, meta.id);
+});
+
+let libraryTimer = null;
+function saveLibrary() {
+  clearTimeout(libraryTimer);
+  libraryTimer = null;
+  rust.cp_library_save();
+  const data = bytes().slice();
+  return transaction(['settings'], 'readwrite', (store) => { store('settings').put(data, 'brushes'); })
+    .catch(() => toast('No se pudieron guardar los pinceles'));
+}
+function saveLibrarySoon() {
+  clearTimeout(libraryTimer);
+  libraryTimer = setTimeout(saveLibrary, 500);
+}
+
+// ---- Guardado del lienzo abierto ----
+let work = null; // ficha del lienzo abierto
+let revision = 0;
+let savedRevision = 0;
+let saveTimer;
+let saving = Promise.resolve(true);
+let busy = false; // cambiando de pantalla
+
+function markChanged() {
+  revision++;
+  scheduleSave(1500);
+}
+function scheduleSave(ms) {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    // No se interrumpe un trazo para guardar.
+    if (rust.cp_touching()) scheduleSave(1000);
+    else save();
+  }, ms);
+}
+function thumbnail() {
+  rust.cp_doc_thumbnail(256);
+  const data = bytes().slice();
+  return { width: data[0] | (data[1] << 8), height: data[2] | (data[3] << 8), pixels: data.slice(4) };
+}
+/** Guarda en cola; devuelve false si no se pudo. */
+function save() {
+  saving = saving.then(async () => {
+    if (!work || revision === savedRevision) return true;
+    const target = revision;
+    try {
+      const data = exportBytes(3);
+      const meta = { ...work, updated: Date.now(), width: rust.cp_info(0), height: rust.cp_info(1), thumb: thumbnail() };
+      await putWork(meta, data);
+      work = meta;
+      savedRevision = target;
+      return true;
+    } catch (error) {
+      console.error(error);
+      toast('No se pudo guardar. Libera espacio o exporta una copia del proyecto.', 5000);
+      return false;
+    }
+  });
+  return saving;
+}
+window.cherryAutosave = () => {
+  if (libraryTimer) saveLibrary();
+  save();
+};
+document.addEventListener('visibilitychange', () => { if (document.hidden) window.cherryAutosave(); });
+
+// ---- Galería ----
+const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+const copyName = (name) => `${name} (copia)`.slice(0, 40);
+let works = [];
+
+async function refreshGallery() {
   try {
-    await store('readwrite', (s) => s.put(exportBytes(3), 'last'));
+    works = (await transaction(['works'], 'readonly', (store) => store('works').getAll())).sort((a, b) => b.updated - a.updated);
   } catch {
-    dirty = true;
-    toast('No se pudo autoguardar. Guarda el proyecto desde Archivo.');
+    works = [];
+    toast('No se puede acceder al almacenamiento de este dispositivo', 5000);
+  }
+  $('#empty').hidden = works.length > 0;
+  $('#works').replaceChildren(...works.map(card));
+}
+
+function button(label, action) {
+  const b = document.createElement('button');
+  b.textContent = label;
+  b.onclick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      await action();
+    } catch (error) {
+      console.error(error);
+      toast('No se pudo completar la acción');
+    } finally {
+      busy = false;
+    }
+  };
+  return b;
+}
+
+function card(meta) {
+  const li = document.createElement('li');
+  const open = button('', () => openWork(meta));
+  open.className = 'open';
+  open.setAttribute('aria-label', `Abrir ${meta.name}`);
+  const image = document.createElement('canvas');
+  const { width, height, pixels } = meta.thumb;
+  Object.assign(image, { width, height });
+  image.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(pixels), width, height), 0, 0);
+  open.append(image);
+  const title = Object.assign(document.createElement('b'), { textContent: meta.name });
+  const info = Object.assign(document.createElement('small'), {
+    textContent: `${meta.width} × ${meta.height}, ${new Date(meta.updated).toLocaleDateString('es')}`,
+  });
+  const tools = document.createElement('div');
+  tools.className = 'tools';
+  tools.append(
+    button('Renombrar', async () => {
+      const name = prompt('Nuevo nombre', meta.name)?.trim().slice(0, 40);
+      if (!name) return;
+      await transaction(['works'], 'readwrite', (store) => { store('works').put({ ...meta, name }); });
+      await refreshGallery();
+    }),
+    button('Duplicar', async () => {
+      const data = await transaction(['data'], 'readonly', (store) => store('data').get(meta.id));
+      await putWork({ ...meta, id: newId(), name: copyName(meta.name), updated: Date.now() }, data);
+      await refreshGallery();
+    }),
+    button('Eliminar', async () => {
+      if (!confirm(`¿Eliminar "${meta.name}"? No se puede deshacer.`)) return;
+      await transaction(['works', 'data'], 'readwrite', (store) => {
+        store('works').delete(meta.id);
+        store('data').delete(meta.id);
+      });
+      await refreshGallery();
+    }),
+  );
+  li.append(open, title, info, tools);
+  return li;
+}
+
+function showEditor() {
+  closeSheets();
+  $('#gallery').hidden = true;
+  editor.hidden = false;
+  fitted = false;
+  // Con el editor visible ya se conoce el tamaño del lienzo en pantalla.
+  const box = canvas.getBoundingClientRect();
+  canvas.width = Math.max(1, Math.round(box.width * ratio));
+  canvas.height = Math.max(1, Math.round(box.height * ratio));
+  rust.cp_screen(canvas.width, canvas.height);
+  rust.cp_touch_slop(12 * ratio);
+  rust.cp_fit();
+  fitted = true;
+  draw();
+  refreshHistory();
+  syncBrush();
+}
+
+async function openWork(meta) {
+  const data = await transaction(['data'], 'readonly', (store) => store('data').get(meta.id));
+  if (!data || !load(data)) return toast('No se pudo abrir este lienzo');
+  work = meta;
+  revision = savedRevision = 0;
+  showEditor();
+}
+
+/** Crea una ficha para el lienzo que está en el motor y lo abre. */
+async function adopt(name) {
+  work = { id: newId(), name, updated: Date.now() };
+  revision = 1;
+  savedRevision = 0;
+  showEditor();
+  await save();
+}
+
+async function goGallery() {
+  if (busy || !work) return;
+  busy = true;
+  try {
+    rust.cp_touch_reset();
+    pointers.clear();
+    clearTimeout(saveTimer);
+    // Si no se puede guardar, solo se sale con confirmación.
+    if (!(await save()) && !confirm('No se pudo guardar. Si sales, perderás los últimos cambios. ¿Salir?')) return;
+    work = null;
+    closeSheets();
+    editor.hidden = true;
+    $('#gallery').hidden = false;
+    await refreshGallery();
+  } finally {
+    busy = false;
   }
 }
-setInterval(autosave, 20000);
-window.cherryAutosave = autosave;
-document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
+$('#back').onclick = goGallery;
+/** Botón atrás de Android: devuelve false para cerrar la app. */
+window.cherryBack = () => {
+  if ($$('.sheet').some((s) => !s.hidden)) closeSheets();
+  else if (work) goGallery();
+  else return false;
+  return true;
+};
+
+$('#newWork').onclick = () => {
+  closeSheets();
+  $('#newName').value = `Lienzo ${works.length + 1}`;
+  $('#sheet-new').hidden = false;
+};
+for (const b of $$('[data-new]')) {
+  b.onclick = async () => {
+    if (busy) return;
+    busy = true;
+    try {
+      rust.cp_new(...b.dataset.new.split('x').map(Number));
+      await adopt($('#newName').value.trim() || 'Sin nombre');
+    } finally {
+      busy = false;
+    }
+  };
+}
+$('#import').onclick = () => $('#importInput').click();
+$('#importInput').onchange = async (e) => {
+  const file = e.target.files[0];
+  e.target.value = '';
+  if (!file || busy) return;
+  busy = true;
+  try {
+    if (load(new Uint8Array(await file.arrayBuffer()))) await adopt(file.name.replace(/\.cherry$/i, '').slice(0, 40) || 'Importado');
+    else toast('Ese archivo no es un proyecto válido de CherryPaint');
+  } finally {
+    busy = false;
+  }
+};
+
+/** La versión anterior guardaba un único dibujo: pasa a la galería. */
+async function migrate() {
+  const db = await database;
+  if (!db.objectStoreNames.contains('drawing')) return;
+  const last = await transaction(['drawing'], 'readonly', (store) => store('drawing').get('last'));
+  if (!last || !load(last)) return;
+  const meta = { id: newId(), name: 'Dibujo recuperado', updated: Date.now(), width: rust.cp_info(0), height: rust.cp_info(1), thumb: thumbnail() };
+  await putWork(meta, last);
+  await transaction(['drawing'], 'readwrite', (store) => { store('drawing').delete('last'); });
+}
 
 // ---- Paneles ----
 function closeSheets() {
@@ -414,13 +679,23 @@ for (const b of $$('[data-sheet]')) {
 for (const b of $$('[data-close]')) b.onclick = closeSheets;
 
 setColor(0x1a1a1e);
-syncBrush();
-refreshHistory();
 try {
-  const last = await store('readonly', (s) => s.get('last'));
-  if (last && load(last)) { draw(); toast('Recuperamos tu último dibujo'); }
-} catch { /* sin almacenamiento disponible */ }
-ready = true;
+  const brushes = await transaction(['settings'], 'readonly', (store) => store('settings').get('brushes'));
+  if (brushes) {
+    sendInput(brushes);
+    if (!rust.cp_library_load()) toast('No se pudieron recuperar los pinceles guardados');
+  }
+  await migrate();
+  await transaction(['settings'], 'readwrite', (store) => { store('settings').put(Date.now(), 'check'); });
+  console.log('CherryPaint almacenamiento correcto');
+} catch (error) {
+  console.error(error);
+}
+buildBrushList();
+syncBrush();
+await refreshGallery();
+// Pide al sistema que no borre la galería para liberar espacio.
+navigator.storage?.persist?.().catch(() => {});
 console.log('CherryPaint listo');
 // El APK ya trae todos los archivos: no necesita service worker.
 if (!window.AndroidSaver && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});

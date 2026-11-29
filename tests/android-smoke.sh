@@ -1,5 +1,5 @@
 #!/bin/sh
-# Instala el APK, comprueba que el motor carga y dibuja un trazo.
+# Instala el APK y comprueba que cargan el motor y el almacenamiento local.
 set -e
 adb install "$1"
 adb logcat -c
@@ -16,8 +16,7 @@ until adb logcat -d -s CherryPaint:I | grep -q 'CherryPaint listo'; do
   sleep 2
 done
 sleep 5
-adb shell input swipe 250 900 850 1300 600
-sleep 3
-adb exec-out screencap -p > android-dibujo.png
+adb exec-out screencap -p > android-galeria.png
 adb logcat -d > android-log.txt
+grep -q 'CherryPaint almacenamiento correcto' android-log.txt
 adb shell pidof app.cherrypaint

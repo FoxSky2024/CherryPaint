@@ -1,6 +1,6 @@
 //! Motor: entrada del puntero, trazos, historial, vista y dibujado en pantalla.
 
-use crate::brush::{hash, Brush, Dab, Kind, PRESETS};
+use crate::brush::{hash, Brush, Dab, Kind, Library, PRESETS};
 use crate::color::{mul255, unpremultiply, Rgba};
 use crate::doc::{new_tile, Doc, Layer, Tile, TILE, TILE_BYTES};
 use std::collections::{HashMap, VecDeque};
@@ -10,6 +10,8 @@ const T: usize = TILE as usize;
 /// Niveles reducidos de cada bloque (256, 128, 64, 32 y 16 px).
 const LEVELS: usize = 5;
 const HISTORY_BYTES: usize = 192 << 20;
+/// Retraso máximo del estabilizador, en píxeles de pantalla.
+const STABILIZER_REACH: f32 = 70.0;
 const OUTSIDE: Rgba = [58, 58, 62, 255];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -83,6 +85,10 @@ struct Cached {
 pub struct Engine {
     pub doc: Doc,
     pub brush: Brush,
+    pub library: Library,
+    /// Pincel elegido dentro de la biblioteca.
+    pub selected: usize,
+    pub(crate) input: crate::input::Input,
     pub color: [u8; 3],
     pub mirror: bool,
     pub view: View,
@@ -110,6 +116,9 @@ impl Engine {
         let mut e = Engine {
             doc,
             brush: PRESETS[0].brush,
+            library: Library::default(),
+            selected: 0,
+            input: Default::default(),
             color: [26, 26, 30],
             mirror: false,
             view: View {
@@ -136,6 +145,9 @@ impl Engine {
     pub fn replace_doc(&mut self, doc: Doc) {
         let mut next = Engine::with_doc(doc);
         next.brush = self.brush;
+        next.library = std::mem::take(&mut self.library);
+        next.selected = self.selected;
+        next.input.slop = self.input.slop;
         next.color = self.color;
         next.mirror = self.mirror;
         next.set_screen(self.screen_w, self.screen_h);
@@ -144,9 +156,52 @@ impl Engine {
     }
 
     pub fn select_brush(&mut self, i: usize) {
-        if let Some(p) = PRESETS.get(i) {
-            self.brush = p.brush;
+        if let Some(e) = self.library.entries.get(i) {
+            self.brush = e.brush;
+            self.selected = i;
         }
+    }
+
+    /// Cambia un ajuste del pincel actual y lo conserva en la biblioteca.
+    pub fn set_param(&mut self, param: usize, value: f32) {
+        self.brush.set(param, value);
+        if let Some(e) = self.library.entries.get_mut(self.selected) {
+            e.brush = self.brush;
+        }
+    }
+
+    /// Devuelve un pincel de fábrica a sus valores originales.
+    pub fn reset_brush(&mut self) {
+        if let Some(p) = PRESETS.get(self.selected) {
+            self.brush = p.brush;
+            self.library.entries[self.selected].brush = p.brush;
+        }
+    }
+
+    pub fn duplicate_brush(&mut self, name: &str) -> bool {
+        let added = self.library.add(name, self.brush);
+        if let Some(i) = added {
+            self.selected = i;
+        }
+        added.is_some()
+    }
+
+    pub fn rename_brush(&mut self, name: &str) -> bool {
+        self.library.rename(self.selected, name)
+    }
+
+    pub fn delete_brush(&mut self) -> bool {
+        let removed = self.library.remove(self.selected);
+        if removed {
+            self.select_brush(0);
+        }
+        removed
+    }
+
+    /// Reemplaza la biblioteca guardada.
+    pub fn set_library(&mut self, library: Library) {
+        self.library = library;
+        self.select_brush(self.selected.min(self.library.entries.len() - 1));
     }
 
     pub fn set_screen(&mut self, w: usize, h: usize) {
@@ -223,8 +278,12 @@ impl Engine {
     pub fn pointer_move(&mut self, sx: f32, sy: f32, pressure: f32) {
         let Some(mut s) = self.stroke.take() else { return };
         let (x, y) = self.view.to_canvas(sx, sy);
+        let moved = (x - s.target.0).hypot(y - s.target.1) * self.view.scale;
         s.target = (x, y, pressure.clamp(0.0, 1.0));
-        let k = 1.0 - s.brush.stabilizer;
+        // El suavizado depende de la distancia recorrida en pantalla, no de
+        // cuántos eventos mande el teléfono.
+        let reach = s.brush.stabilizer * s.brush.stabilizer * STABILIZER_REACH;
+        let k = if reach > 0.0 { 1.0 - (-moved / reach).exp() } else { 1.0 };
         let next = (
             s.smooth.0 + (x - s.smooth.0) * k,
             s.smooth.1 + (y - s.smooth.1) * k,
@@ -255,7 +314,7 @@ impl Engine {
         let Some(s) = self.stroke.take() else { return };
         for (i, t) in s.before {
             self.doc.layers[s.layer].tiles[i] = t;
-            self.touch_tile(i);
+            self.mark_tile(i);
         }
     }
 
@@ -380,7 +439,7 @@ impl Engine {
                 }
             }
         }
-        self.touch(area);
+        self.mark(area);
     }
 
     /// Arrastra el color: cada sello mezcla lo que lleva con lo que hay debajo.
@@ -424,7 +483,7 @@ impl Engine {
                 data[o..o + 4].copy_from_slice(&out);
             }
         }
-        self.touch(area);
+        self.mark(area);
     }
 
     // ---- Capas ----
@@ -544,7 +603,7 @@ impl Engine {
                 if let Some(l) = self.doc.layers.iter().position(|l| l.id == layer) {
                     for (i, t) in tiles.iter_mut() {
                         std::mem::swap(&mut self.doc.layers[l].tiles[*i], t);
-                        self.touch_tile(*i);
+                        self.mark_tile(*i);
                     }
                     self.doc.active = l;
                 }
@@ -581,7 +640,7 @@ impl Engine {
 
     // ---- Dibujado ----
 
-    fn touch(&mut self, area: Area) {
+    fn mark(&mut self, area: Area) {
         for (i, local) in tiles_in(area, self.doc.cols) {
             let c = &mut self.cache[i];
             c.dirty = Some(union(c.dirty, local));
@@ -589,10 +648,10 @@ impl Engine {
         self.pending = Some(union(self.pending, area));
     }
 
-    fn touch_tile(&mut self, i: usize) {
+    fn mark_tile(&mut self, i: usize) {
         let (x, y) = origin(i, self.doc.cols);
         if let Some(a) = self.clip([x as i32, y as i32, (x + TILE) as i32, (y + TILE) as i32]) {
-            self.touch(a);
+            self.mark(a);
         }
     }
 

@@ -12,9 +12,21 @@ fn el_navegador_puede_pintar_exportar_y_reabrir() {
     assert!(cp_brush_count() >= 10);
     cp_brush_name(0);
     assert_eq!(out(), "Pluma".as_bytes());
-    cp_pointer(0, 100.0, 100.0, 1.0);
-    cp_pointer(1, 200.0, 100.0, 1.0);
-    cp_pointer(2, 0.0, 0.0, 0.0);
+    cp_touch(0, 1, false, 100.0, 100.0, 1.0, 0.0);
+    cp_touch(1, 1, false, 200.0, 100.0, 1.0, 100.0);
+    assert_eq!(cp_touch(2, 1, false, 200.0, 100.0, 1.0, 200.0), 1);
+    cp_doc_thumbnail(64);
+    assert_eq!(out().len(), 4 + 64 * 42 * 4);
+    let name = "Propio".as_bytes();
+    unsafe { std::ptr::copy_nonoverlapping(name.as_ptr(), cp_input(name.len()), name.len()) };
+    assert!(cp_brush_duplicate());
+    cp_library_save();
+    let library = out();
+    assert!(cp_brush_delete());
+    unsafe { std::ptr::copy_nonoverlapping(library.as_ptr(), cp_input(library.len()), library.len()) };
+    assert!(cp_library_load());
+    cp_brush_name(cp_brush_count() - 1);
+    assert_eq!(out(), name);
     assert!(cp_render());
     assert!(cp_rect(2) > 0 && cp_can(0));
     for format in 0..4 {

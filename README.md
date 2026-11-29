@@ -7,10 +7,12 @@ Es un proyecto independiente. No está afiliado a ibis Paint ni usa sus material
 ## Qué incluye
 
 - **Pinceles:** pluma, lápiz, marcador, aerógrafo, acuarela (simulada), caligrafía, spray, carboncillo, píxel, difuminar, borrador y borrador suave.
-- **Ajustes:** tamaño, opacidad, dureza, separación, flujo, presión (tamaño y opacidad), estabilizador, grano, dispersión, punta plana y ángulo. Simetría en espejo.
+- **Modificar pinceles:** tamaño, opacidad, estabilizador, dureza, separación, flujo, presión, grano, dispersión, forma y ángulo de la punta y bordes de píxel, con vista previa. Los cambios se guardan, y puedes crear, renombrar y eliminar pinceles propios.
+- **Galería:** al entrar puedes crear, importar, abrir, renombrar, duplicar y eliminar lienzos. Se guardan solo en el dispositivo y automáticamente.
+- **Gestos:** toque con dos dedos para deshacer y pellizco para mover y acercar. Simetría en espejo.
 - **Capas:** hasta 64, con visibilidad, opacidad, 4 modos de mezcla, duplicar, ordenar y unir.
 - **Exportación:** PNG (con o sin fondo), JPG, PSD con capas y proyecto `.cherry` editable.
-- **Otros:** zoom con dos dedos, deshacer y rehacer, gotero, rechazo de palma con lápiz, autoguardado y uso sin conexión tras la primera carga.
+- **Otros:** zoom con dos dedos, deshacer y rehacer, gotero, rechazo de palma con lápiz, uso sin conexión (en la versión web, tras la primera carga).
 
 ## Aún no incluye (frente a ibis Paint)
 
@@ -49,7 +51,7 @@ El APK contiene el motor en Rust (WebAssembly) y la interfaz, que se muestran en
 
 ### Firma y actualizaciones
 
-Android solo actualiza una app si la nueva versión tiene **la misma firma**. Sin una firma propia, cada compilación usa una clave temporal distinta: hay que desinstalar la versión anterior, y **eso borra el autoguardado**. Guarda antes el proyecto desde *Archivo*.
+Android solo actualiza una app si la nueva versión tiene **la misma firma**. Sin una firma propia, cada compilación usa una clave temporal distinta: hay que desinstalar la versión anterior, y **eso borra la galería y los pinceles propios**. Antes, abre cada lienzo y usa *Exportar → Copia del proyecto*; después, impórtalos desde la galería.
 
 Para evitarlo, crea una clave una sola vez en tu computador, guárdala en privado y **no la subas al repositorio**:
 

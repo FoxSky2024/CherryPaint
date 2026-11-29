@@ -11,8 +11,24 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<section id="gallery">
+  <header>
+    <h1>CherryPaint</h1>
+    <p>Tus lienzos se guardan solo en este dispositivo.</p>
+  </header>
+  <div class="actions">
+    <button id="newWork" class="on">Nuevo lienzo</button>
+    <button id="import">Importar proyecto</button>
+    <input id="importInput" type="file" accept=".cherry" hidden>
+  </div>
+  <ul id="works"></ul>
+  <p id="empty" hidden>Todavía no hay lienzos. Toca <b>Nuevo lienzo</b> para empezar.</p>
+</section>
+
+<div id="editor" hidden>
 <header class="bar">
-  <button data-sheet="file">Archivo</button>
+  <button id="back">Galería</button>
+  <button data-sheet="file">Exportar</button>
   <span class="grow"></span>
   <button id="undo">Deshacer</button>
   <button id="redo">Rehacer</button>
@@ -24,6 +40,7 @@
 <footer>
   <label class="slider">Tamaño <input id="size" type="range" min="0" max="1000"><output id="sizeOut"></output></label>
   <label class="slider">Opacidad <input id="opacity" type="range" min="1" max="100"><output id="opacityOut"></output></label>
+  <label class="slider">Estabilizador <input id="stabilizer" type="range" min="0" max="95"><output id="stabilizerOut"></output></label>
   <nav class="bar">
     <button data-sheet="brushes" id="brushName">Pluma</button>
     <button id="eraser" aria-pressed="false">Borrar</button>
@@ -33,12 +50,23 @@
     <button data-sheet="color" id="swatch" aria-label="Color"></button>
   </nav>
 </footer>
+</div>
 
 <section class="sheet" id="sheet-brushes" hidden>
   <div class="head"><h2>Pinceles</h2><button data-close>Cerrar</button></div>
   <div id="brushList" class="grid"></div>
-  <details><summary>Ajustes del pincel</summary><div id="params"></div>
-    <button id="resetBrush">Restablecer pincel</button></details>
+  <details id="brushEditor"><summary>Modificar pincel</summary>
+    <canvas id="preview" width="320" height="80" aria-label="Vista previa del pincel"></canvas>
+    <div id="params"></div>
+    <label class="check"><input id="pixelEdge" type="checkbox"> Bordes de píxel</label>
+    <p class="note">Los cambios se guardan solos en este pincel.</p>
+    <div class="grid">
+      <button id="copyBrush">Guardar como pincel nuevo</button>
+      <button id="renameBrush">Cambiar nombre</button>
+      <button id="resetBrush">Restablecer pincel</button>
+      <button id="deleteBrush">Eliminar pincel</button>
+    </div>
+  </details>
 </section>
 
 <section class="sheet" id="sheet-color" hidden>
@@ -64,16 +92,18 @@
 </section>
 
 <section class="sheet" id="sheet-file" hidden>
-  <div class="head"><h2>Archivo</h2><button data-close>Cerrar</button></div>
-  <h3>Exportar imagen</h3>
+  <div class="head"><h2>Exportar</h2><button data-close>Cerrar</button></div>
   <div class="grid">
     <button data-export="0">PNG</button><button data-export="0" data-transparent>PNG sin fondo</button>
     <button data-export="1">JPG</button><button data-export="2">PSD con capas</button>
+    <button data-export="3">Copia del proyecto</button>
   </div>
-  <h3>Proyecto</h3>
-  <div class="grid"><button data-export="3">Guardar proyecto</button><button id="open">Abrir proyecto</button></div>
-  <input id="openInput" type="file" accept=".cherry" hidden>
-  <h3>Lienzo nuevo</h3>
+</section>
+
+<section class="sheet" id="sheet-new" hidden>
+  <div class="head"><h2>Nuevo lienzo</h2><button data-close>Cerrar</button></div>
+  <label class="slider">Nombre <input id="newName" maxlength="40"></label>
+  <h3>Elige el tamaño en píxeles para crearlo</h3>
   <div class="grid">
     <button data-new="1080x1440">1080 × 1440</button><button data-new="2048x2048">2048 × 2048</button>
     <button data-new="2480x3508">A4 a 300 ppp</button><button data-new="4096x4096">4096 × 4096</button>

@@ -24,6 +24,33 @@ pub fn flatten(doc: &Doc, transparent: bool) -> Vec<u8> {
     out
 }
 
+/// Imagen reducida para la galería, sobre papel blanco. Cada píxel promedia
+/// varias muestras para que las líneas finas no desaparezcan.
+pub fn thumbnail(doc: &Doc, max_side: u32) -> (u32, u32, Vec<u8>) {
+    let long = doc.width.max(doc.height);
+    let side = max_side.clamp(1, long);
+    let w = (doc.width * side / long).max(1);
+    let h = (doc.height * side / long).max(1);
+    let step = long as f32 / side as f32;
+    let n = (step.ceil() as u32).clamp(1, 4);
+    let mut out = Vec::with_capacity((w * h * 4) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let mut sum = [0u32; 4];
+            for j in 0..n {
+                for i in 0..n {
+                    let cx = ((x as f32 + (i as f32 + 0.5) / n as f32) * step) as u32;
+                    let cy = ((y as f32 + (j as f32 + 0.5) / n as f32) * step) as u32;
+                    let p = over([255; 4], doc.composite_pixel(cx.min(doc.width - 1), cy.min(doc.height - 1)));
+                    (0..4).for_each(|c| sum[c] += p[c] as u32);
+                }
+            }
+            out.extend(sum.map(|v| ((v + n * n / 2) / (n * n)) as u8));
+        }
+    }
+    (w, h, out)
+}
+
 // ---- PNG ----
 
 struct Bits {

@@ -72,7 +72,14 @@ impl Brush {
         })
     }
 
+    /// El parámetro 12 activa los bordes de píxel.
+    pub const PIXEL: usize = 12;
+
     pub fn set(&mut self, i: usize, v: f32) {
+        if i == Self::PIXEL {
+            self.pixel = v > 0.5;
+            return;
+        }
         if let Some((slot, lo, hi)) = self.slot(i) {
             if v.is_finite() {
                 *slot = v.clamp(lo, hi);
@@ -81,6 +88,9 @@ impl Brush {
     }
 
     pub fn get(mut self, i: usize) -> f32 {
+        if i == Self::PIXEL {
+            return self.pixel as u8 as f32;
+        }
         self.slot(i).map_or(0.0, |s| *s.0)
     }
 }
@@ -304,5 +314,201 @@ impl Dab {
             c *= 1.0 - self.grain * noise;
         }
         c * self.alpha
+    }
+}
+
+// ---- Biblioteca: los pinceles de fábrica, con sus cambios, y los propios ----
+
+const LIBRARY_MAGIC: &[u8; 4] = b"CPB1";
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Entry {
+    /// Vacío en los de fábrica: su nombre sale de `PRESETS`.
+    custom_name: String,
+    pub brush: Brush,
+}
+
+#[derive(Clone, PartialEq, Debug)]
+pub struct Library {
+    /// Primero los de fábrica, en el orden de `PRESETS`; después los propios.
+    pub entries: Vec<Entry>,
+}
+
+impl Default for Library {
+    fn default() -> Library {
+        Library {
+            entries: PRESETS
+                .iter()
+                .map(|p| Entry {
+                    custom_name: String::new(),
+                    brush: p.brush,
+                })
+                .collect(),
+        }
+    }
+}
+
+fn clean_name(name: &str) -> Option<String> {
+    let n: String = name.trim().chars().take(40).collect();
+    (!n.is_empty()).then_some(n)
+}
+
+impl Library {
+    pub const MAX: usize = 200;
+
+    pub fn is_custom(&self, i: usize) -> bool {
+        i >= PRESETS.len() && i < self.entries.len()
+    }
+
+    pub fn name(&self, i: usize) -> &str {
+        match PRESETS.get(i) {
+            Some(p) => p.name,
+            None => self.entries.get(i).map_or("", |e| &e.custom_name),
+        }
+    }
+
+    /// Añade una copia como pincel propio y devuelve su posición.
+    pub fn add(&mut self, name: &str, brush: Brush) -> Option<usize> {
+        if self.entries.len() >= Self::MAX {
+            return None;
+        }
+        self.entries.push(Entry {
+            custom_name: clean_name(name)?,
+            brush,
+        });
+        Some(self.entries.len() - 1)
+    }
+
+    pub fn rename(&mut self, i: usize, name: &str) -> bool {
+        match clean_name(name) {
+            Some(n) if self.is_custom(i) => {
+                self.entries[i].custom_name = n;
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn remove(&mut self, i: usize) -> bool {
+        let ok = self.is_custom(i);
+        if ok {
+            self.entries.remove(i);
+        }
+        ok
+    }
+
+    pub fn save(&self) -> Vec<u8> {
+        let mut out = LIBRARY_MAGIC.to_vec();
+        out.extend_from_slice(&(self.entries.len() as u16).to_le_bytes());
+        for (i, e) in self.entries.iter().enumerate() {
+            let name = self.name(i).as_bytes();
+            out.push(name.len() as u8);
+            out.extend_from_slice(name);
+            let kind = match e.brush.kind {
+                Kind::Paint => 0,
+                Kind::Erase => 1,
+                Kind::Smudge => 2,
+            };
+            out.extend_from_slice(&[kind, e.brush.pixel as u8]);
+            for p in 0..Brush::PARAMS {
+                out.extend_from_slice(&e.brush.get(p).to_le_bytes());
+            }
+        }
+        out
+    }
+
+    /// Los de fábrica se reconocen por nombre, para que añadir pinceles en
+    /// versiones futuras no mezcle los ajustes guardados.
+    pub fn load(data: &[u8]) -> Result<Library, &'static str> {
+        const BAD: &str = "la biblioteca de pinceles está dañada";
+        let mut at = 0;
+        let mut take = |n: usize| {
+            let part = data.get(at..at + n).ok_or(BAD)?;
+            at += n;
+            Ok::<_, &str>(part)
+        };
+        if take(4)? != LIBRARY_MAGIC {
+            return Err(BAD);
+        }
+        let count = u16::from_le_bytes(take(2)?.try_into().unwrap()) as usize;
+        if count > Self::MAX {
+            return Err(BAD);
+        }
+        let mut library = Library::default();
+        for _ in 0..count {
+            let len = take(1)?[0] as usize;
+            let name = std::str::from_utf8(take(len)?).map_err(|_| BAD)?;
+            let head = take(2)?;
+            let kind = match head[0] {
+                0 => Kind::Paint,
+                1 => Kind::Erase,
+                2 => Kind::Smudge,
+                _ => return Err(BAD),
+            };
+            let mut brush = Brush {
+                kind,
+                pixel: head[1] != 0,
+                ..Brush::BASE
+            };
+            for p in 0..Brush::PARAMS {
+                brush.set(p, f32::from_le_bytes(take(4)?.try_into().unwrap()));
+            }
+            match PRESETS.iter().position(|p| p.name == name) {
+                Some(i) => library.entries[i].brush = brush,
+                None => {
+                    library.add(name, brush).ok_or(BAD)?;
+                }
+            }
+        }
+        Ok(library)
+    }
+
+    /// Muestra de un trazo en forma de S, en RGBA sin premultiplicar.
+    pub fn preview(&self, i: usize, width: u32, height: u32) -> Vec<u8> {
+        let mut e = crate::engine::Engine::new(width, height);
+        let (w, h) = (width as f32, height as f32);
+        let Some(entry) = self.entries.get(i) else {
+            return vec![0; (width * height * 4) as usize];
+        };
+        e.color = [242, 242, 244];
+        if entry.brush.kind != Kind::Paint {
+            // Borrar y difuminar necesitan algo debajo.
+            e.brush = Brush {
+                size: h * 0.6,
+                pressure_size: 0.0,
+                ..Brush::BASE
+            };
+            e.pointer_down(w * 0.12, h * 0.5, 1.0);
+            e.pointer_move(w * 0.5, h * 0.5, 1.0);
+            e.pointer_up();
+            e.color = [200, 30, 85];
+            e.pointer_down(w * 0.5, h * 0.5, 1.0);
+            e.pointer_move(w * 0.88, h * 0.5, 1.0);
+            e.pointer_up();
+        }
+        e.brush = entry.brush;
+        // Una punta dispersa necesita ser más pequeña para caber.
+        e.brush.size = entry.brush.size.min(h * 0.4 / (1.0 + entry.brush.scatter));
+        e.brush.stabilizer = 0.0;
+        const STEPS: u32 = 40;
+        for s in 0..=STEPS {
+            let t = s as f32 / STEPS as f32;
+            let x = w * (0.1 + 0.8 * t);
+            let y = h * (0.5 - 0.22 * (t * std::f32::consts::TAU).sin());
+            let pressure = 0.25 + 0.75 * (t * std::f32::consts::PI).sin();
+            if s == 0 {
+                e.pointer_down(x, y, pressure);
+            } else {
+                e.pointer_move(x, y, pressure);
+            }
+        }
+        e.pointer_up();
+        let mut out = Vec::with_capacity((width * height * 4) as usize);
+        for y in 0..height {
+            for x in 0..width {
+                out.extend_from_slice(&e.doc.layers[0].pixel(&e.doc, x, y));
+            }
+        }
+        out
     }
 }
