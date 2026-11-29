@@ -1,6 +1,6 @@
 # CherryPaint 🍒
 
-App de dibujo gratuita para el móvil, sin anuncios. El motor está escrito en Rust (sin librerías externas), se compila a WebAssembly y se instala como app web (PWA) en Android y iPhone.
+App de dibujo gratuita para el móvil, sin anuncios. El motor está escrito en Rust (sin librerías externas), se compila a WebAssembly y se instala en Android como APK. También funciona como app web.
 
 Es un proyecto independiente. No está afiliado a ibis Paint ni usa sus materiales.
 
@@ -38,6 +38,28 @@ python3 -m http.server -d dist 8080
 - `src/`: motor en Rust (pinceles, capas, historial, vista, color y exportación).
 - `web/`: interfaz (HTML y CSS) y un puente en JavaScript para toques, pantalla y archivos, que el navegador no permite manejar solo con WebAssembly sin librerías adicionales.
 
-## Publicar
+## Instalar en Android
 
-En GitHub: **Settings → Pages → Source: GitHub Actions**. Cada cambio en `main` prueba, compila y publica la app. Luego, en el móvil, abre la dirección y elige **Añadir a pantalla de inicio**.
+1. En el teléfono, abre [la última versión](https://github.com/FoxSky2024/CherryPaint/releases/latest) y descarga `CherryPaint.apk`.
+2. Ábrelo y, si Android lo pide, permite instalar apps desde ese navegador.
+
+Requiere Android 10 o posterior. La app no pide permisos y funciona sin internet. Las imágenes se guardan en `Imágenes/CherryPaint`; los PSD y proyectos, en `Descargas/CherryPaint`.
+
+El APK contiene el motor en Rust (WebAssembly) y la interfaz, que se muestran en el componente WebView de Android mediante una pequeña capa en Java (`android/`).
+
+### Firma y actualizaciones
+
+Android solo actualiza una app si la nueva versión tiene **la misma firma**. Sin una firma propia, cada compilación usa una clave temporal distinta: hay que desinstalar la versión anterior, y **eso borra el autoguardado**. Guarda antes el proyecto desde *Archivo*.
+
+Para evitarlo, crea una clave una sola vez en tu computador, guárdala en privado y **no la subas al repositorio**:
+
+```sh
+keytool -genkeypair -keystore cherrypaint.jks -alias cherrypaint -keyalg RSA -keysize 4096 -validity 10000
+base64 -w0 cherrypaint.jks   # en macOS: base64 -i cherrypaint.jks
+```
+
+En GitHub, **Settings → Secrets and variables → Actions**, crea `KEYSTORE_BASE64` (el texto anterior) y `KEYSTORE_PASSWORD`. Usa la misma contraseña para el almacén y la clave.
+
+## Versión web (opcional)
+
+Activa **Settings → Pages → Source: GitHub Actions** y crea la variable de Actions `PUBLISH_PAGES` con el valor `true`.

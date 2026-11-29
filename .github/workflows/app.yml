@@ -22,9 +22,79 @@ jobs:
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist
-  # Publica la app. Requiere activar Settings > Pages > Source: GitHub Actions.
-  deploy:
+  # Compila el APK y lo abre en un Android emulado.
+  apk:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cherrypaint-web
+          path: dist
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.11.1
+      - name: Preparar la firma propia, si está configurada
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/cherrypaint.jks"
+            echo "KEYSTORE_FILE=$RUNNER_TEMP/cherrypaint.jks" >> "$GITHUB_ENV"
+          fi
+      - name: Compilar APK
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+        run: |
+          gradle -p android assembleRelease
+          cp android/app/build/outputs/apk/release/app-release.apk CherryPaint.apk
+      - name: Activar la aceleración del emulador
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Probar en un emulador
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          arch: x86_64
+          target: google_apis
+          profile: pixel_6
+          script: sh tests/android-smoke.sh CherryPaint.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: cherrypaint-apk
+          path: |
+            CherryPaint.apk
+            android-*.png
+            android-log.txt
+  # Publica el APK como descarga directa en la página de Releases.
+  release:
     if: github.ref == 'refs/heads/main'
+    needs: apk
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: cherrypaint-apk
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "v0.2.$GITHUB_RUN_NUMBER" CherryPaint.apk
+          --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA"
+          --title "CherryPaint 0.2.$GITHUB_RUN_NUMBER"
+          --notes "APK para Android 10 o posterior. Descarga CherryPaint.apk y ábrelo en el teléfono."
+  # Versión web opcional: activar Pages y crear la variable PUBLISH_PAGES=true.
+  deploy:
+    if: github.ref == 'refs/heads/main' && vars.PUBLISH_PAGES == 'true'
     needs: build
     runs-on: ubuntu-latest
     permissions:

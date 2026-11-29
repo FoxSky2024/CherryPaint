@@ -311,14 +311,34 @@ function exportBytes(format, transparent = false) {
   rust.cp_export(format, transparent);
   return bytes().slice();
 }
+// En el APK las descargas del navegador no funcionan: Android guarda el archivo.
+function saveOnAndroid(data, name, type) {
+  const android = window.AndroidSaver;
+  if (!android.begin(name, type)) return false;
+  const PART = 0x60000;
+  for (let i = 0; i < data.length; i += PART) {
+    const part = data.subarray(i, i + PART);
+    let text = '';
+    for (let j = 0; j < part.length; j += 0x8000) text += String.fromCharCode(...part.subarray(j, j + 0x8000));
+    if (!android.append(btoa(text))) return false;
+  }
+  return android.finish();
+}
+
 for (const b of $$('[data-export]')) {
   b.onclick = async () => {
     toast('Preparando el archivo…', 60000);
     await new Promise((r) => setTimeout(r, 30)); // deja que el aviso se vea
     const [ext, type] = FORMATS[+b.dataset.export];
     const data = exportBytes(+b.dataset.export, b.hasAttribute('data-transparent'));
+    const name = `cherrypaint-${Date.now()}.${ext}`;
+    if (window.AndroidSaver) {
+      const folder = type === 'image/png' || type === 'image/jpeg' ? 'Imágenes' : 'Descargas';
+      toast(saveOnAndroid(data, name, type) ? `Guardado en ${folder}/CherryPaint` : 'No se pudo guardar. Revisa el espacio libre.', 4000);
+      return;
+    }
     const url = URL.createObjectURL(new Blob([data], { type }));
-    const link = Object.assign(document.createElement('a'), { href: url, download: `cherrypaint-${Date.now()}.${ext}` });
+    const link = Object.assign(document.createElement('a'), { href: url, download: name });
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 60000);
     toast(`Archivo ${ext.toUpperCase()} descargado`);
@@ -373,6 +393,7 @@ async function autosave() {
   }
 }
 setInterval(autosave, 20000);
+window.cherryAutosave = autosave;
 document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
 
 // ---- Paneles ----
@@ -400,4 +421,6 @@ try {
   if (last && load(last)) { draw(); toast('Recuperamos tu último dibujo'); }
 } catch { /* sin almacenamiento disponible */ }
 ready = true;
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+console.log('CherryPaint listo');
+// El APK ya trae todos los archivos: no necesita service worker.
+if (!window.AndroidSaver && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
