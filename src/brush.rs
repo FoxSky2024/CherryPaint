@@ -21,7 +21,6 @@ pub struct Brush {
     pub flow: f32,
     pub pressure_size: f32,
     pub pressure_opacity: f32,
-    pub stabilizer: f32,
     pub grain: f32,
     /// Dispersión aleatoria, como fracción del tamaño.
     pub scatter: f32,
@@ -43,7 +42,6 @@ impl Brush {
         flow: 1.0,
         pressure_size: 0.6,
         pressure_opacity: 0.0,
-        stabilizer: 0.0,
         grain: 0.0,
         scatter: 0.0,
         aspect: 1.0,
@@ -63,7 +61,6 @@ impl Brush {
             4 => (&mut self.flow, 0.01, 1.0),
             5 => (&mut self.pressure_size, 0.0, 1.0),
             6 => (&mut self.pressure_opacity, 0.0, 1.0),
-            7 => (&mut self.stabilizer, 0.0, 0.95),
             8 => (&mut self.grain, 0.0, 1.0),
             9 => (&mut self.scatter, 0.0, 4.0),
             10 => (&mut self.aspect, 0.05, 1.0),
@@ -72,7 +69,8 @@ impl Brush {
         })
     }
 
-    /// El parámetro 12 activa los bordes de píxel.
+    /// El 7 quedó libre (el estabilizador es global); se conserva para no
+    /// cambiar el formato guardado. El parámetro 12 activa los bordes de píxel.
     pub const PIXEL: usize = 12;
 
     pub fn set(&mut self, i: usize, v: f32) {
@@ -489,7 +487,6 @@ impl Library {
         e.brush = entry.brush;
         // Una punta dispersa necesita ser más pequeña para caber.
         e.brush.size = entry.brush.size.min(h * 0.4 / (1.0 + entry.brush.scatter));
-        e.brush.stabilizer = 0.0;
         const STEPS: u32 = 40;
         for s in 0..=STEPS {
             let t = s as f32 / STEPS as f32;

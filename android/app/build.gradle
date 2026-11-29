@@ -6,21 +6,21 @@ plugins {
 def keystore = System.getenv('KEYSTORE_FILE')
 
 android {
-    namespace 'app.cherrypaint'
+    namespace 'app.rustpaint'
     compileSdk 34
     defaultConfig {
-        applicationId 'app.cherrypaint'
+        applicationId 'app.rustpaint'
         minSdk 29
         targetSdk 34
         versionCode((System.getenv('GITHUB_RUN_NUMBER') ?: '1') as int)
-        versionName "0.2.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
+        versionName "0.3.${System.getenv('GITHUB_RUN_NUMBER') ?: '0'}"
     }
     signingConfigs {
         if (keystore) {
             own {
                 storeFile file(keystore)
                 storePassword System.getenv('KEYSTORE_PASSWORD')
-                keyAlias 'cherrypaint'
+                keyAlias 'rustpaint'
                 keyPassword System.getenv('KEYSTORE_PASSWORD')
             }
         }

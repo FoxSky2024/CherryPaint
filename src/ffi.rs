@@ -7,6 +7,7 @@ use crate::doc::{Blend, Doc};
 use crate::engine::{Engine, Rect};
 use crate::export;
 use crate::input::{Action, Phase, Tool, Touch};
+use crate::tools::{Filter, Mode};
 use std::cell::RefCell;
 
 struct State {
@@ -158,14 +159,13 @@ pub extern "C" fn cp_brush_custom(i: u32) -> bool {
     with(|s| s.engine.library.is_custom(i as usize))
 }
 
+/// 0 pinta, 1 borra, 2 difumina.
 #[no_mangle]
-pub extern "C" fn cp_brush_erases(i: u32) -> bool {
-    with(|s| {
-        s.engine
-            .library
-            .entries
-            .get(i as usize)
-            .is_some_and(|e| e.brush.kind == Kind::Erase)
+pub extern "C" fn cp_brush_kind(i: u32) -> u32 {
+    with(|s| match s.engine.library.entries.get(i as usize).map(|e| e.brush.kind) {
+        Some(Kind::Erase) => 1,
+        Some(Kind::Smudge) => 2,
+        _ => 0,
     })
 }
 
@@ -273,6 +273,14 @@ pub extern "C" fn cp_pick(x: f32, y: f32) -> i32 {
 }
 
 #[no_mangle]
+pub extern "C" fn cp_stabilizer(amount: f32, after: bool) {
+    with(|s| {
+        s.engine.stabilizer = if amount.is_finite() { amount.clamp(0.0, 1.0) } else { 0.0 };
+        s.engine.stabilize_after = after;
+    })
+}
+
+#[no_mangle]
 pub extern "C" fn cp_mirror(on: bool) {
     with(|s| s.engine.mirror = on)
 }
@@ -308,14 +316,16 @@ pub extern "C" fn cp_layer_select(i: u32) {
     with(|s| s.engine.layer_select(i as usize))
 }
 
-/// Campo 0 visible, 1 opacidad, 2 modo de mezcla.
+/// Campo 0 visible, 1 opacidad, 2 modo de mezcla, 3 alfa bloqueado, 4 recorte.
 #[no_mangle]
 pub extern "C" fn cp_layer_set(i: u32, field: u32, value: f32) {
     with(|s| {
         s.engine.layer_edit(i as usize, |l| match field {
             0 => l.visible = value > 0.5,
             1 => l.opacity = value.clamp(0.0, 1.0),
-            _ => l.blend = Blend::ALL[(value as usize).min(3)],
+            2 => l.blend = Blend::ALL[(value as usize).min(Blend::ALL.len() - 1)],
+            3 => l.alpha_lock = value > 0.5,
+            _ => l.clipping = value > 0.5,
         })
     })
 }
@@ -326,7 +336,9 @@ pub extern "C" fn cp_layer_get(i: u32, field: u32) -> f32 {
         s.engine.doc.layers.get(i as usize).map_or(0.0, |l| match field {
             0 => l.visible as u8 as f32,
             1 => l.opacity,
-            _ => Blend::ALL.iter().position(|&b| b == l.blend).unwrap_or(0) as f32,
+            2 => Blend::ALL.iter().position(|&b| b == l.blend).unwrap_or(0) as f32,
+            3 => l.alpha_lock as u8 as f32,
+            _ => l.clipping as u8 as f32,
         })
     })
 }
@@ -381,5 +393,74 @@ pub extern "C" fn cp_load() -> bool {
             }
             Err(_) => false,
         }
+    })
+}
+
+// ---- Herramientas ----
+
+/// El orden es el de `Mode::ALL`.
+#[no_mangle]
+pub extern "C" fn cp_mode(i: u32) {
+    with(|s| {
+        s.engine.reset_touches();
+        s.engine.mode = Mode::ALL.get(i as usize).copied().unwrap_or_default();
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn cp_fill_options(tolerance: u32, all_layers: bool) {
+    with(|s| {
+        s.engine.fill_tolerance = tolerance.min(255) as u8;
+        s.engine.fill_all_layers = all_layers;
+    })
+}
+
+/// 0 todo, 1 quitar, 2 invertir.
+#[no_mangle]
+pub extern "C" fn cp_selection(op: u32) {
+    with(|s| match op {
+        0 => s.engine.select_all(),
+        1 => s.engine.deselect(),
+        _ => s.engine.invert_selection(),
+    })
+}
+
+#[no_mangle]
+pub extern "C" fn cp_has_selection() -> bool {
+    with(|s| s.engine.has_selection())
+}
+
+/// Guía de la herramienta en curso: pares x, y como `f32`.
+#[no_mangle]
+pub extern "C" fn cp_overlay() {
+    with(|s| s.out = s.engine.overlay().iter().flat_map(|v| v.to_le_bytes()).collect())
+}
+
+#[no_mangle]
+pub extern "C" fn cp_transform(scale: f32, degrees: f32) {
+    with(|s| s.engine.transform(scale, degrees))
+}
+
+#[no_mangle]
+pub extern "C" fn cp_flip(horizontal: bool) {
+    with(|s| s.engine.flip(horizontal))
+}
+
+/// El orden es el de `Filter::ALL`.
+#[no_mangle]
+pub extern "C" fn cp_filter(kind: u32, amount: f32) {
+    with(|s| {
+        if let Some(&f) = Filter::ALL.get(kind as usize) {
+            s.engine.filter(f, amount);
+        }
+    })
+}
+
+/// Importa el RGBA que el navegador dejó en el espacio de `cp_input`.
+#[no_mangle]
+pub extern "C" fn cp_import(width: u32, height: u32) -> bool {
+    with(|s| {
+        let data = std::mem::take(&mut s.input);
+        s.engine.import_image(width, height, &data)
     })
 }

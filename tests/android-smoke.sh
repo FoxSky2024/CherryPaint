@@ -3,9 +3,9 @@
 set -e
 adb install "$1"
 adb logcat -c
-adb shell am start -W -n app.cherrypaint/.MainActivity
+adb shell am start -W -n app.rustpaint/.MainActivity
 i=0
-until adb logcat -d -s CherryPaint:I | grep -q 'CherryPaint listo'; do
+until adb logcat -d -s RustPaint:I | grep -q 'RustPaint listo'; do
   i=$((i + 1))
   if [ "$i" -gt 60 ]; then
     adb logcat -d > android-log.txt
@@ -18,5 +18,5 @@ done
 sleep 5
 adb exec-out screencap -p > android-galeria.png
 adb logcat -d > android-log.txt
-grep -q 'CherryPaint almacenamiento correcto' android-log.txt
-adb shell pidof app.cherrypaint
+grep -q 'RustPaint almacenamiento correcto' android-log.txt
+adb shell pidof app.rustpaint

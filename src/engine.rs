@@ -3,6 +3,7 @@
 use crate::brush::{hash, Brush, Dab, Kind, Library, PRESETS};
 use crate::color::{mul255, unpremultiply, Rgba};
 use crate::doc::{new_tile, Doc, Layer, Tile, TILE, TILE_BYTES};
+use crate::tools::{outline, Mode};
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
 
@@ -10,8 +11,10 @@ const T: usize = TILE as usize;
 /// Niveles reducidos de cada bloque (256, 128, 64, 32 y 16 px).
 const LEVELS: usize = 5;
 const HISTORY_BYTES: usize = 192 << 20;
-/// Retraso máximo del estabilizador, en píxeles de pantalla.
-const STABILIZER_REACH: f32 = 70.0;
+/// Alcance máximo del estabilizador, en píxeles de pantalla.
+const STABILIZER_REACH: f32 = 220.0;
+/// Puntos que se guardan como mucho para corregir un trazo al terminarlo.
+const MAX_PATH: usize = 20_000;
 const OUTSIDE: Rgba = [58, 58, 62, 255];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -45,7 +48,24 @@ fn union(a: Option<Area>, b: Area) -> Area {
     a.map_or(b, |a| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
 }
 
+/// Pinta sin cambiar la transparencia (alfa bloqueado).
+pub(crate) fn paint_locked(base: Rgba, color: [u8; 3], a: u32) -> Rgba {
+    let keep = base[3] as u32;
+    let mix = |n: usize| (mul255(base[n] as u32, 255 - a) + mul255(mul255(color[n] as u32, keep), a)).min(keep) as u8;
+    [mix(0), mix(1), mix(2), base[3]]
+}
+
+/// Arrastre de una herramienta que actúa al soltar.
+struct Drag {
+    mode: Mode,
+    points: Vec<(f32, f32)>,
+}
+
 struct Stroke {
+    /// Forma que se está trazando y su punto inicial.
+    shape: Option<(Mode, (f32, f32))>,
+    selection: Option<Rc<Vec<u8>>>,
+    lock: bool,
     brush: Brush,
     color: [u8; 3],
     layer: usize,
@@ -53,7 +73,14 @@ struct Stroke {
     before: HashMap<usize, Option<Tile>>,
     /// Cobertura acumulada del trazo, 16 bits para que el flujo bajo sume bien.
     mask: HashMap<usize, Vec<u16>>,
+    /// Dos filtros en cadena: el segundo sigue al primero y redondea más.
+    lead: (f32, f32, f32),
     smooth: (f32, f32, f32),
+    /// Alcance del suavizado en píxeles del lienzo; 0 si está apagado.
+    reach: f32,
+    after: bool,
+    /// Recorrido original, solo en el modo "al terminar".
+    path: Vec<(f32, f32, f32)>,
     target: (f32, f32, f32),
     last: (f32, f32, f32),
     travelled: f32,
@@ -91,6 +118,17 @@ pub struct Engine {
     pub(crate) input: crate::input::Input,
     pub color: [u8; 3],
     pub mirror: bool,
+    pub mode: Mode,
+    /// Diferencia de color que el relleno y la varita aceptan.
+    pub fill_tolerance: u8,
+    /// El relleno y la varita miran todas las capas visibles.
+    pub fill_all_layers: bool,
+    pub(crate) selection: Option<Rc<Vec<u8>>>,
+    drag: Option<Drag>,
+    /// Fuerza del estabilizador, de 0 a 1, común a todos los pinceles.
+    pub stabilizer: f32,
+    /// `false` corrige mientras se dibuja; `true`, al levantar el dedo.
+    pub stabilize_after: bool,
     pub view: View,
     /// Imagen RGBA lista para copiar a la pantalla.
     pub screen: Vec<u8>,
@@ -121,6 +159,13 @@ impl Engine {
             input: Default::default(),
             color: [26, 26, 30],
             mirror: false,
+            mode: Mode::Brush,
+            fill_tolerance: 40,
+            fill_all_layers: true,
+            selection: None,
+            drag: None,
+            stabilizer: 0.0,
+            stabilize_after: false,
             view: View {
                 x: 0.0,
                 y: 0.0,
@@ -150,6 +195,11 @@ impl Engine {
         next.input.slop = self.input.slop;
         next.color = self.color;
         next.mirror = self.mirror;
+        next.mode = self.mode;
+        next.fill_tolerance = self.fill_tolerance;
+        next.fill_all_layers = self.fill_all_layers;
+        next.stabilizer = self.stabilizer;
+        next.stabilize_after = self.stabilize_after;
         next.set_screen(self.screen_w, self.screen_h);
         next.fit();
         *self = next;
@@ -253,51 +303,110 @@ impl Engine {
 
     pub fn pointer_down(&mut self, sx: f32, sy: f32, pressure: f32) {
         self.pointer_up();
+        let (x, y) = self.view.to_canvas(sx, sy);
+        if self.mode != Mode::Brush && !self.mode.is_shape() {
+            self.drag = Some(Drag {
+                mode: self.mode,
+                points: vec![(x, y)],
+            });
+            return;
+        }
         if !self.doc.layers[self.doc.active].visible {
             return;
         }
-        let (x, y) = self.view.to_canvas(sx, sy);
+        let shape = self.mode.is_shape().then_some((self.mode, (x, y)));
         let p = (x, y, pressure.clamp(0.0, 1.0));
+        // Curva de fuerza: la mitad del control ya se nota claramente.
+        let reach = self.stabilizer.clamp(0.0, 1.0).powf(1.4) * STABILIZER_REACH / self.view.scale;
         let mut s = Stroke {
+            shape,
+            selection: self.selection.clone(),
+            lock: self.doc.layers[self.doc.active].alpha_lock,
             brush: self.brush,
             color: self.color,
             layer: self.doc.active,
             before: HashMap::new(),
             mask: HashMap::new(),
+            lead: p,
             smooth: p,
+            reach,
+            after: shape.is_none() && self.stabilize_after && reach > 0.0,
+            path: vec![p],
             target: p,
             last: p,
             travelled: 0.0,
             seed: 0,
             carry: Default::default(),
         };
-        self.stamp(&mut s, p);
+        if s.shape.is_none() {
+            self.stamp(&mut s, p);
+        }
         self.stroke = Some(s);
     }
 
     pub fn pointer_move(&mut self, sx: f32, sy: f32, pressure: f32) {
+        let at = self.view.to_canvas(sx, sy);
+        if let Some(d) = &mut self.drag {
+            if d.points.last() != Some(&at) && d.points.len() < MAX_PATH {
+                d.points.push(at);
+            } else if let Some(last) = d.points.last_mut() {
+                *last = at;
+            }
+            return;
+        }
         let Some(mut s) = self.stroke.take() else { return };
-        let (x, y) = self.view.to_canvas(sx, sy);
-        let moved = (x - s.target.0).hypot(y - s.target.1) * self.view.scale;
-        s.target = (x, y, pressure.clamp(0.0, 1.0));
-        // El suavizado depende de la distancia recorrida en pantalla, no de
-        // cuántos eventos mande el teléfono.
-        let reach = s.brush.stabilizer * s.brush.stabilizer * STABILIZER_REACH;
-        let k = if reach > 0.0 { 1.0 - (-moved / reach).exp() } else { 1.0 };
-        let next = (
-            s.smooth.0 + (x - s.smooth.0) * k,
-            s.smooth.1 + (y - s.smooth.1) * k,
-            s.smooth.2 + (s.target.2 - s.smooth.2) * k,
-        );
-        s.smooth = next;
-        self.segment(&mut s, next);
+        let (x, y) = at;
+        if let Some((mode, start)) = s.shape {
+            self.revert(&mut s);
+            if (x - start.0).hypot(y - start.1) >= 1.0 {
+                let path: Vec<Point> = outline(mode, start, (x, y)).into_iter().map(|p| (p.0, p.1, 1.0)).collect();
+                self.replay(&mut s, &path);
+            }
+            self.stroke = Some(s);
+            return;
+        }
+        let to = (x, y, pressure.clamp(0.0, 1.0));
+        let moved = (x - s.target.0).hypot(y - s.target.1);
+        s.target = to;
+        if s.after {
+            if s.path.len() < MAX_PATH {
+                s.path.push(to);
+            }
+            self.segment(&mut s, to);
+        } else if s.reach > 0.0 {
+            // Se avanza en pasos cortos para que el resultado dependa de la
+            // distancia recorrida y no de cuántos eventos mande el teléfono.
+            let tau = s.reach / 2.0;
+            let steps = (moved / (tau / 4.0).max(0.5)).ceil().clamp(1.0, 64.0);
+            let k = 1.0 - (-moved / steps / tau).exp();
+            for _ in 0..steps as u32 {
+                s.lead = blend(s.lead, to, k);
+                s.smooth = blend(s.smooth, s.lead, k);
+                let next = s.smooth;
+                self.segment(&mut s, next);
+            }
+        } else {
+            self.segment(&mut s, to);
+        }
         self.stroke = Some(s);
     }
 
     pub fn pointer_up(&mut self) {
+        if let Some(d) = self.drag.take() {
+            self.finish_drag(d.mode, &d.points);
+            return;
+        }
         let Some(mut s) = self.stroke.take() else { return };
-        if s.brush.stabilizer > 0.0 {
-            // El estabilizador va retrasado: se completa hasta donde quedó el dedo.
+        if s.after {
+            // El último punto debe quedar aunque el recorrido se haya llenado.
+            if s.path.last() != Some(&s.target) {
+                s.path.push(s.target);
+            }
+            if s.path.len() > 2 {
+                self.redraw_smoothed(&mut s);
+            }
+        } else if s.reach > 0.0 && s.shape.is_none() {
+            // El trazo en vivo va retrasado: se completa hasta donde quedó el dedo.
             let end = s.target;
             self.segment(&mut s, end);
         }
@@ -310,7 +419,35 @@ impl Engine {
         }
     }
 
+    /// Borra el trazo provisional y lo repite sobre el recorrido suavizado.
+    fn redraw_smoothed(&mut self, s: &mut Stroke) {
+        let path = smooth_path(&s.path, s.reach / 2.0);
+        self.revert(s);
+        self.replay(s, &path);
+    }
+
+    /// Quita lo que el trazo en curso ha pintado hasta ahora.
+    fn revert(&mut self, s: &mut Stroke) {
+        for (i, tile) in std::mem::take(&mut s.before) {
+            self.doc.layers[s.layer].tiles[i] = tile;
+            self.mark_tile(i);
+        }
+        s.mask.clear();
+        s.carry = Default::default();
+        s.travelled = 0.0;
+        s.seed = 0;
+    }
+
+    fn replay(&mut self, s: &mut Stroke, path: &[Point]) {
+        s.last = path[0];
+        self.stamp(s, path[0]);
+        for &point in &path[1..] {
+            self.segment(s, point);
+        }
+    }
+
     pub fn pointer_cancel(&mut self) {
+        self.drag = None;
         let Some(s) = self.stroke.take() else { return };
         for (i, t) in s.before {
             self.doc.layers[s.layer].tiles[i] = t;
@@ -394,7 +531,7 @@ impl Engine {
             for ly in local[1]..local[3] {
                 for lx in local[0]..local[2] {
                     let c = dab.coverage(ox + lx, oy + ly);
-                    if c <= 0.0 {
+                    if c <= 0.0 || !allowed(&s.selection, self.doc.width, ox + lx, oy + ly) {
                         continue;
                     }
                     let k = (ly as usize) * T + lx as usize;
@@ -421,7 +558,13 @@ impl Engine {
                         Some(t) => [t[k * 4], t[k * 4 + 1], t[k * 4 + 2], t[k * 4 + 3]],
                         None => [0; 4],
                     };
-                    let out: Rgba = if erase {
+                    let out: Rgba = if s.lock {
+                        if erase {
+                            base
+                        } else {
+                            paint_locked(base, s.color, a)
+                        }
+                    } else if erase {
                         base.map(|v| mul255(v as u32, 255 - a) as u8)
                     } else {
                         let c = s.color;
@@ -459,7 +602,7 @@ impl Engine {
         for y in area[1]..area[3] {
             for x in area[0]..area[2] {
                 let c = dab.coverage(x, y) * strength;
-                if c <= 0.0 {
+                if c <= 0.0 || !allowed(&s.selection, self.doc.width, x, y) {
                     continue;
                 }
                 let k = (y as i32 - y0) as usize * w + (x as i32 - x0) as usize;
@@ -472,7 +615,14 @@ impl Engine {
                 }
                 let mixed: [f32; 4] = std::array::from_fn(|n| here[n] + (held[n] - here[n]) * c);
                 s.carry[side][k] = mixed;
-                let out = mixed.map(|v| v.round().clamp(0.0, 255.0) as u8);
+                let mut out = mixed.map(|v| v.round().clamp(0.0, 255.0) as u8);
+                if s.lock {
+                    let keep = here[3] as u32;
+                    out = match out[3] as u32 {
+                        0 => continue,
+                        a => std::array::from_fn(|n| ((out[n] as u32 * keep + a / 2) / a).min(keep) as u8),
+                    };
+                }
                 if out == here.map(|v| v as u8) {
                     continue;
                 }
@@ -488,7 +638,7 @@ impl Engine {
 
     // ---- Capas ----
 
-    fn restructure(&mut self, cost_tiles: usize, f: impl FnOnce(&mut Doc)) {
+    pub(crate) fn restructure(&mut self, cost_tiles: usize, f: impl FnOnce(&mut Doc)) {
         self.pointer_up();
         let layers = self.doc.layers.clone();
         let active = self.doc.active;
@@ -587,6 +737,11 @@ impl Engine {
         !self.redo.is_empty()
     }
 
+    pub(crate) fn record_pixels(&mut self, tiles: Vec<(usize, Option<Tile>)>) {
+        let layer = self.doc.layers[self.doc.active].id;
+        self.record(Entry::Pixels { layer, tiles });
+    }
+
     fn record(&mut self, e: Entry) {
         self.redo.clear();
         self.undo.push_back(e);
@@ -648,7 +803,7 @@ impl Engine {
         self.pending = Some(union(self.pending, area));
     }
 
-    fn mark_tile(&mut self, i: usize) {
+    pub(crate) fn mark_tile(&mut self, i: usize) {
         let (x, y) = origin(i, self.doc.cols);
         if let Some(a) = self.clip([x as i32, y as i32, (x + TILE) as i32, (y + TILE) as i32]) {
             self.mark(a);
@@ -684,13 +839,30 @@ impl Engine {
         for y in a[1] as usize..a[3] as usize {
             let row = (y * T + a[0] as usize) * 4..(y * T + a[2] as usize) * 4;
             mips[0][row.clone()].fill(0);
-            for l in self.doc.layers.iter().filter(|l| l.visible) {
+            let mut base = 0;
+            for (n, l) in self.doc.layers.iter().enumerate() {
+                if !l.clipping {
+                    base = n;
+                }
+                if !l.visible {
+                    continue;
+                }
                 let Some(t) = &l.tiles[i] else { continue };
+                let clip = if base == n { None } else { Some(&self.doc.layers[base]) };
+                if clip.is_some_and(|b| !b.visible || b.tiles[i].is_none()) {
+                    continue;
+                }
                 let o = (l.opacity * 255.0).round() as u32;
-                for (d, s) in mips[0][row.clone()].chunks_exact_mut(4).zip(t[row.clone()].chunks_exact(4)) {
+                let below = clip.and_then(|b| b.tiles[i].as_ref()).map(|t| &t[row.clone()]);
+                for (x, (d, s)) in mips[0][row.clone()]
+                    .chunks_exact_mut(4)
+                    .zip(t[row.clone()].chunks_exact(4))
+                    .enumerate()
+                {
                     if s[3] == 0 {
                         continue;
                     }
+                    let o = below.map_or(o, |b| mul255(o, b[x * 4 + 3] as u32));
                     let src: Rgba = std::array::from_fn(|c| mul255(s[c] as u32, o) as u8);
                     let out = l.blend.apply([d[0], d[1], d[2], d[3]], src);
                     d.copy_from_slice(&out);
@@ -784,6 +956,12 @@ impl Engine {
                     }
                     None => px.copy_from_slice(&[255; 4]),
                 }
+                if !allowed(&self.selection, self.doc.width, *cx, *cy) {
+                    // Lo que queda fuera de la selección se ve atenuado.
+                    for (c, tint) in px.iter_mut().zip([96u16, 80, 120]) {
+                        *c = ((*c as u16 * 5 + tint * 3) / 8) as u8;
+                    }
+                }
             }
         }
         Some(Rect {
@@ -792,6 +970,23 @@ impl Engine {
             w: (x1 - x0) as u32,
             h: (y1 - y0) as u32,
         })
+    }
+
+    /// Guía en pantalla (x, y, x, y…) de la herramienta que se está usando.
+    pub fn overlay(&self) -> Vec<f32> {
+        let Some(d) = &self.drag else { return Vec::new() };
+        let (Some(&first), Some(&last)) = (d.points.first(), d.points.last()) else {
+            return Vec::new();
+        };
+        let line = match d.mode {
+            Mode::SelectRect => outline(Mode::Rect, first, last),
+            Mode::SelectLasso | Mode::LassoFill => d.points.clone(),
+            Mode::Move => vec![first, last],
+            _ => Vec::new(),
+        };
+        line.iter()
+            .flat_map(|p| [p.0 * self.view.scale + self.view.x, p.1 * self.view.scale + self.view.y])
+            .collect()
     }
 
     /// Miniatura cuadrada de una capa, en RGBA sin premultiplicar.
@@ -812,6 +1007,70 @@ impl Engine {
         }
         out
     }
+}
+
+type Point = (f32, f32, f32);
+
+fn allowed(selection: &Option<Rc<Vec<u8>>>, width: u32, x: u32, y: u32) -> bool {
+    selection.as_ref().is_none_or(|m| m[y as usize * width as usize + x as usize] != 0)
+}
+
+fn blend(a: Point, b: Point, k: f32) -> Point {
+    (a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k, a.2 + (b.2 - a.2) * k)
+}
+
+/// Suavizado gaussiano a lo largo del recorrido. Los extremos no se mueven.
+fn smooth_path(path: &[Point], sigma: f32) -> Vec<Point> {
+    let length: f32 = path.windows(2).map(|w| (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1)).sum();
+    if length <= 0.0 || !length.is_finite() {
+        return path.to_vec();
+    }
+    // Puntos equiespaciados, con un tope para trazos larguísimos.
+    let step = (sigma / 8.0).max(1.0).max(length / 6000.0);
+    let count = (length / step).ceil().max(1.0) as usize;
+    let gap = length / count as f32;
+    let mut even = vec![path[0]];
+    let (mut walked, mut next) = (0.0, gap);
+    for w in path.windows(2) {
+        let len = (w[1].0 - w[0].0).hypot(w[1].1 - w[0].1);
+        while len > 0.0 && next <= walked + len && even.len() < count {
+            even.push(blend(w[0], w[1], (next - walked) / len));
+            next += gap;
+        }
+        walked += len;
+    }
+    even.push(path[path.len() - 1]);
+
+    let n = even.len() as isize;
+    let radius = ((3.0 * sigma / gap).ceil() as isize).clamp(1, n - 1);
+    let weights: Vec<f32> = (-radius..=radius)
+        .map(|k| (-0.5 * (k as f32 * gap / sigma).powi(2)).exp())
+        .collect();
+    let total: f32 = weights.iter().sum();
+    // Fuera de los extremos se refleja el recorrido respecto al punto final.
+    let at = |i: isize| {
+        let mirrored = |end: Point, p: Point| (2.0 * end.0 - p.0, 2.0 * end.1 - p.1, p.2);
+        if i < 0 {
+            mirrored(even[0], even[(-i) as usize])
+        } else if i >= n {
+            mirrored(even[(n - 1) as usize], even[(2 * (n - 1) - i) as usize])
+        } else {
+            even[i as usize]
+        }
+    };
+    (0..n)
+        .map(|i| {
+            if i == 0 || i == n - 1 {
+                return even[i as usize];
+            }
+            let mut sum = (0.0, 0.0, 0.0);
+            for (k, w) in (-radius..=radius).zip(&weights) {
+                let p = at(i + k);
+                sum = (sum.0 + p.0 * w, sum.1 + p.1 * w, sum.2 + p.2 * w);
+            }
+            (sum.0 / total, sum.1 / total, (sum.2 / total).clamp(0.0, 1.0))
+        })
+        .collect()
 }
 
 fn origin(i: usize, cols: u32) -> (u32, u32) {

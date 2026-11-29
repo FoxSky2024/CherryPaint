@@ -3,70 +3,93 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
-<title>CherryPaint</title>
-<meta name="theme-color" content="#232327">
+<title>RustPaint</title>
+<meta name="theme-color" content="#222226">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<svg xmlns="http://www.w3.org/2000/svg" hidden><symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 7L4 12l5 5M5 12h9a6 6 0 016 6"/></symbol><symbol id="i-redo" viewBox="0 0 24 24"><path d="M15 7l5 5-5 5M19 12h-9a6 6 0 00-6 6"/></symbol><symbol id="i-steady" viewBox="0 0 24 24"><path d="M3 17c3-9 6 3 9-5s6-3 9-5M3 21h18"/></symbol><symbol id="i-select" viewBox="0 0 24 24"><path d="M4 4h4M11 4h3M17 4h3v4M20 11v3M20 17v3h-3M13 20h-3M7 20H4v-3M4 13v-3M4 7V4"/></symbol><symbol id="i-mirror" viewBox="0 0 24 24"><path d="M12 3v18M8 7l-5 5 5 5zM16 7l5 5-5 5z"/></symbol><symbol id="i-fit" viewBox="0 0 24 24"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></symbol><symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M7 9l5-5 5 5M5 14v6h14v-6"/></symbol><symbol id="i-swap" viewBox="0 0 24 24"><path d="M4 9a8 8 0 0113-3l3 3M20 4v5h-5M20 15a8 8 0 01-13 3l-3-3M4 20v-5h5"/></symbol><symbol id="i-brush" viewBox="0 0 24 24"><path d="M19 3l2 2-9 10-3-3zM9 13c-4 0-2 5-6 7 5 2 9 0 9-4"/></symbol><symbol id="i-eraser" viewBox="0 0 24 24"><path d="M3 15l10-10 8 8-7 7H8zM8 10l8 8M14 20h7"/></symbol><symbol id="i-smudge" viewBox="0 0 24 24"><path d="M9 21c-4-2-5-6-3-9l5-8c2-2 4 0 3 2l-2 5h5c3 0 3 3 1 5l-4 5"/></symbol><symbol id="i-picker" viewBox="0 0 24 24"><path d="M14 6l4 4M16 3l5 5-3 2-4-4zM13 8l-9 9v3h3l9-9"/></symbol><symbol id="i-fill" viewBox="0 0 24 24"><path d="M5 11l7-7 7 7-7 7zM5 11h14M21 15c2 3 2 5 0 5s-2-2 0-5"/></symbol><symbol id="i-lassofill" viewBox="0 0 24 24"><path d="M12 4c5 0 9 2 9 5s-4 5-9 5-9-2-9-5 4-5 9-5zM7 13c-2 4 3 3 1 8"/></symbol><symbol id="i-line" viewBox="0 0 24 24"><path d="M5 19L19 5"/></symbol><symbol id="i-rect" viewBox="0 0 24 24"><path d="M4 6h16v12H4z"/></symbol><symbol id="i-ellipse" viewBox="0 0 24 24"><path d="M12 5c5 0 9 3 9 7s-4 7-9 7-9-3-9-7 4-7 9-7z"/></symbol><symbol id="i-lasso" viewBox="0 0 24 24"><path d="M12 4c5 0 9 2 9 5s-4 5-9 5-9-2-9-5 4-5 9-5M7 13c-2 4 3 3 1 8"/></symbol><symbol id="i-wand" viewBox="0 0 24 24"><path d="M4 20L15 9M17 3v4M15 5h4M20 11v2M19 12h2M10 4v2M9 5h2"/></symbol><symbol id="i-move" viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></symbol><symbol id="i-filter" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M14 4v6h4V4zM8 14v6h4v-6z"/></symbol><symbol id="i-image" viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 9h.1"/></symbol><symbol id="i-down" viewBox="0 0 24 24"><path d="M12 4v15M6 13l6 6 6-6"/></symbol><symbol id="i-up" viewBox="0 0 24 24"><path d="M12 20V5M6 11l6-6 6 6"/></symbol><symbol id="i-layers" viewBox="0 0 24 24"><path d="M8 8h12v12H8zM4 16V4h12"/></symbol><symbol id="i-back" viewBox="0 0 24 24"><path d="M20 12H4M10 6l-6 6 6 6"/></symbol><symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol><symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol><symbol id="i-copy" viewBox="0 0 24 24"><path d="M9 9h11v11H9zM5 15H4V4h11v1M14.5 12v5M12 14.5h5"/></symbol><symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/></symbol><symbol id="i-merge" viewBox="0 0 24 24"><path d="M12 3v11M7 10l5 5 5-5M4 20h16"/></symbol><symbol id="i-clear" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5L5 19"/></symbol><symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12c3-5 6-7 10-7s7 2 10 7c-3 5-6 7-10 7s-7-2-10-7zM12 9a3 3 0 100 6 3 3 0 000-6z"/></symbol><symbol id="i-rename" viewBox="0 0 24 24"><path d="M4 20h16M6 16l1-4 9-9 3 3-9 9z"/></symbol><symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5M5 14v6h14v-6"/></symbol><symbol id="i-edit" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></symbol><symbol id="i-flipv" viewBox="0 0 24 24"><path d="M3 12h18M7 8l5-5 5 5zM7 16l5 5 5-5z"/></symbol></svg>
+
 <section id="gallery">
-  <header>
-    <h1>CherryPaint</h1>
-    <p>Tus lienzos se guardan solo en este dispositivo.</p>
-  </header>
-  <div class="actions">
-    <button id="newWork" class="on">Nuevo lienzo</button>
-    <button id="import">Importar proyecto</button>
-    <input id="importInput" type="file" accept=".cherry" hidden>
-  </div>
+  <header><h1 id="galleryTitle">Mi galería</h1><button id="selecting">Seleccionar</button></header>
+  <p class="note">Tus lienzos se guardan solo en este dispositivo.</p>
   <ul id="works"></ul>
-  <p id="empty" hidden>Todavía no hay lienzos. Toca <b>Nuevo lienzo</b> para empezar.</p>
+  <p id="empty" hidden>Todavía no hay lienzos. Toca <b>Nuevo</b> para empezar.</p>
+  <nav class="dock">
+    <button id="newWork"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg><span>Nuevo</span></button>
+    <button id="import"><svg class="i" aria-hidden="true"><use href="#i-import"/></svg><span>Importar</span></button>
+    <button id="renameWork" disabled><svg class="i" aria-hidden="true"><use href="#i-rename"/></svg><span>Renombrar</span></button>
+    <button id="copyWork" disabled><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg><span>Duplicar</span></button>
+    <button id="deleteWork" disabled><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg><span>Eliminar</span></button>
+  </nav>
+  <input id="importInput" type="file" accept=".rustpaint,.cherry" hidden>
 </section>
 
 <div id="editor" hidden>
-<header class="bar">
-  <button id="back">Galería</button>
-  <button data-sheet="file">Exportar</button>
-  <span class="grow"></span>
-  <button id="undo">Deshacer</button>
-  <button id="redo">Rehacer</button>
-  <button data-sheet="layers">Capas</button>
-</header>
-
-<main><canvas id="view" aria-label="Lienzo de dibujo"></canvas></main>
-
-<footer>
-  <label class="slider">Tamaño <input id="size" type="range" min="0" max="1000"><output id="sizeOut"></output></label>
-  <label class="slider">Opacidad <input id="opacity" type="range" min="1" max="100"><output id="opacityOut"></output></label>
-  <label class="slider">Estabilizador <input id="stabilizer" type="range" min="0" max="95"><output id="stabilizerOut"></output></label>
-  <nav class="bar">
-    <button data-sheet="brushes" id="brushName">Pluma</button>
-    <button id="eraser" aria-pressed="false">Borrar</button>
-    <button id="picker" aria-pressed="false">Gotero</button>
-    <button id="mirror" aria-pressed="false">Espejo</button>
-    <button id="fit">Ajustar</button>
-    <button data-sheet="color" id="swatch" aria-label="Color"></button>
-  </nav>
-</footer>
+  <canvas id="view" aria-label="Lienzo de dibujo"></canvas>
+  <canvas id="guide" aria-hidden="true"></canvas>
+  <div class="top">
+    <button id="undo" aria-label="Deshacer"><svg class="i" aria-hidden="true"><use href="#i-undo"/></svg></button><button id="redo" aria-label="Rehacer"><svg class="i" aria-hidden="true"><use href="#i-redo"/></svg></button>
+    <span class="grow"></span>
+    <button data-sheet="stabilizer" id="stabilizerButton" aria-label="Estabilizador"><svg class="i" aria-hidden="true"><use href="#i-steady"/></svg></button>
+    <button data-sheet="selection" aria-label="Selección"><svg class="i" aria-hidden="true"><use href="#i-select"/></svg></button>
+    <button id="mirror" aria-pressed="false" aria-label="Simetría en espejo"><svg class="i" aria-hidden="true"><use href="#i-mirror"/></svg></button>
+    <button id="fit" aria-label="Ajustar lienzo a la pantalla"><svg class="i" aria-hidden="true"><use href="#i-fit"/></svg></button>
+    <button data-sheet="file" aria-label="Exportar"><svg class="i" aria-hidden="true"><use href="#i-share"/></svg></button>
+  </div>
+  <div class="bottom">
+    <div id="options" class="floating" hidden>
+      <div class="optionsHead"><b id="modeName"></b><button id="leaveMode">Volver al pincel</button></div>
+      <div data-for="fill">
+        <label class="slider">Tolerancia <input id="tolerance" type="range" min="0" max="200" value="40"></label>
+        <label class="check"><input id="allLayers" type="checkbox" checked> Usar todas las capas como referencia</label>
+      </div>
+      <div data-for="move">
+        <p class="note">Arrastra para mover la capa o la selección.</p>
+        <label class="slider">Escala <input id="scale" type="range" min="25" max="300" value="100"><output id="scaleOut">100%</output></label>
+        <label class="slider">Giro <input id="angle" type="range" min="-180" max="180" value="0"><output id="angleOut">0°</output></label>
+        <div class="row"><button id="applyTransform">Aplicar</button><button data-flip="1">Voltear horizontal</button><button data-flip="0">Voltear vertical</button></div>
+      </div>
+    </div>
+    <div id="sliders"><div class="stepper"><output id="sizeOut"></output><button data-step="size" data-by="-1" aria-label="Menos tamaño"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button><input id="size" type="range" min="0" max="1000" aria-label="tamaño"><button data-step="size" data-by="1" aria-label="Más tamaño"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button></div><div class="stepper"><output id="opacityOut"></output><button data-step="opacity" data-by="-1" aria-label="Menos opacidad"><svg class="i" aria-hidden="true"><use href="#i-minus"/></svg></button><input id="opacity" type="range" min="1" max="100" aria-label="opacidad"><button data-step="opacity" data-by="1" aria-label="Más opacidad"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button></div></div>
+    <nav class="dock" id="bar">
+      <button id="eraser" aria-pressed="false" aria-label="Cambiar entre pincel y borrador"><svg class="i" aria-hidden="true"><use href="#i-swap"/></svg></button>
+      <button data-sheet="tools" id="toolButton" aria-label="Herramientas"><svg class="i" aria-hidden="true"><use href="#i-brush"/></svg></button>
+      <button data-sheet="brushes" id="brushButton" aria-label="Pinceles"><i></i><small id="brushSize"></small></button>
+      <button data-sheet="color" id="swatch" aria-label="Color"><i></i></button>
+      <button id="hide" aria-pressed="false" aria-label="Ocultar controles"><svg class="i" aria-hidden="true"><use href="#i-down"/></svg></button>
+      <button data-sheet="layers" id="layerButton" aria-label="Capas"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg><small id="layerCount"></small></button>
+      <button id="back" aria-label="Volver a la galería"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg></button>
+    </nav>
+  </div>
 </div>
 
+<section class="sheet" id="sheet-tools" hidden aria-label="Herramientas">
+  <div class="tools"><button data-tool="brush"><svg class="i" aria-hidden="true"><use href="#i-brush"/></svg><span>Pincel</span></button><button data-tool="eraser"><svg class="i" aria-hidden="true"><use href="#i-eraser"/></svg><span>Borrador</span></button><button data-tool="smudge"><svg class="i" aria-hidden="true"><use href="#i-smudge"/></svg><span>Difuminar</span></button><button data-tool="picker"><svg class="i" aria-hidden="true"><use href="#i-picker"/></svg><span>Gotero</span></button><button data-mode="4"><svg class="i" aria-hidden="true"><use href="#i-fill"/></svg><span>Relleno</span></button><button data-mode="5"><svg class="i" aria-hidden="true"><use href="#i-lassofill"/></svg><span>Relleno lazo</span></button><button data-mode="1"><svg class="i" aria-hidden="true"><use href="#i-line"/></svg><span>Línea</span></button><button data-mode="2"><svg class="i" aria-hidden="true"><use href="#i-rect"/></svg><span>Rectángulo</span></button><button data-mode="3"><svg class="i" aria-hidden="true"><use href="#i-ellipse"/></svg><span>Elipse</span></button><button data-mode="6"><svg class="i" aria-hidden="true"><use href="#i-select"/></svg><span>Seleccionar</span></button><button data-mode="7"><svg class="i" aria-hidden="true"><use href="#i-lasso"/></svg><span>Lazo</span></button><button data-mode="8"><svg class="i" aria-hidden="true"><use href="#i-wand"/></svg><span>Varita</span></button><button data-mode="9"><svg class="i" aria-hidden="true"><use href="#i-move"/></svg><span>Transformar</span></button><button data-sheet="filters"><svg class="i" aria-hidden="true"><use href="#i-filter"/></svg><span>Filtros</span></button><button id="importImage"><svg class="i" aria-hidden="true"><use href="#i-image"/></svg><span>Imagen</span></button></div>
+  <input id="imageInput" type="file" accept="image/*" hidden>
+</section>
+
 <section class="sheet" id="sheet-brushes" hidden>
-  <div class="head"><h2>Pinceles</h2><button data-close>Cerrar</button></div>
-  <div id="brushList" class="grid"></div>
-  <details id="brushEditor"><summary>Modificar pincel</summary>
-    <canvas id="preview" width="320" height="80" aria-label="Vista previa del pincel"></canvas>
+  <div class="head"><h2><span id="brushTitle">Pinceles</span></h2><button data-close>Cerrar</button></div>
+  <div id="brushBrowse">
+    <canvas id="currentPreview" width="320" height="72" aria-label="Vista previa del pincel"></canvas>
+    <div class="tabs"><button data-tab="0" class="on">Básico</button><button data-tab="1">Personalizado</button></div>
+    <div id="brushList"></div>
+  </div>
+  <div id="brushEditor" hidden>
+    <button id="editorDone"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg> Lista de pinceles</button>
+    <canvas id="preview" width="320" height="80" aria-label="Vista previa"></canvas>
     <div id="params"></div>
     <label class="check"><input id="pixelEdge" type="checkbox"> Bordes de píxel</label>
     <p class="note">Los cambios se guardan solos en este pincel.</p>
     <div class="grid">
-      <button id="copyBrush">Guardar como pincel nuevo</button>
-      <button id="renameBrush">Cambiar nombre</button>
-      <button id="resetBrush">Restablecer pincel</button>
-      <button id="deleteBrush">Eliminar pincel</button>
+      <button id="copyBrush">Guardar como nuevo</button><button id="renameBrush">Cambiar nombre</button>
+      <button id="resetBrush">Restablecer</button><button id="deleteBrush">Eliminar pincel</button>
     </div>
-  </details>
+  </div>
 </section>
 
 <section class="sheet" id="sheet-color" hidden>
@@ -77,18 +100,39 @@
   <div id="recent" class="swatches"></div>
 </section>
 
+<section class="sheet" id="sheet-stabilizer" hidden>
+  <div class="head"><h2>Estabilizador</h2><button data-close>Cerrar</button></div>
+  <p class="note">Se aplica a todos los pinceles.</p>
+  <label class="slider">Fuerza <input id="stabilizer" type="range" min="0" max="100"><output id="stabilizerOut"></output></label>
+  <div class="tabs"><button data-after="0">En tiempo real</button><button data-after="1">Al terminar</button></div>
+  <p class="note" id="stabilizerHelp"></p>
+</section>
+
+<section class="sheet" id="sheet-selection" hidden>
+  <div class="head"><h2>Selección</h2><button data-close>Cerrar</button></div>
+  <div class="grid"><button data-selection="0">Seleccionar todo</button><button data-selection="2">Invertir</button><button data-selection="1">Quitar selección</button></div>
+  <p class="note">Con una selección activa solo se modifica lo que está dentro.</p>
+</section>
+
+<section class="sheet" id="sheet-filters" hidden>
+  <div class="head"><h2>Filtros</h2><button data-close>Cerrar</button></div>
+  <label class="slider">Filtro <select id="filterKind"><option value="5">Desenfoque</option><option value="2">Brillo</option><option value="3">Contraste</option><option value="4">Saturación</option><option value="1">Escala de grises</option><option value="0">Invertir colores</option></select></label>
+  <label class="slider" id="filterRow">Cantidad <input id="filterAmount" type="range"><output id="filterOut"></output></label>
+  <div class="grid"><button id="applyFilter" class="on">Aplicar a la capa</button><button id="filterUndo">Deshacer</button></div>
+</section>
+
 <section class="sheet" id="sheet-layers" hidden>
   <div class="head"><h2>Capas</h2><button data-close>Cerrar</button></div>
-  <ol id="layers"></ol>
-  <label class="slider">Opacidad de capa <input id="layerOpacity" type="range" min="0" max="100"></label>
-  <label class="slider">Mezcla
-    <select id="blend"><option value="0">Normal</option><option value="1">Multiplicar</option><option value="2">Trama</option><option value="3">Añadir</option></select></label>
-  <div class="grid">
-    <button data-op="0">Nueva</button><button data-op="1">Duplicar</button>
-    <button data-op="5">Subir</button><button data-op="6">Bajar</button>
-    <button data-op="4">Unir abajo</button><button data-op="3">Vaciar</button>
-    <button data-op="2">Eliminar</button>
+  <div class="layerPanel">
+    <ol id="layers"></ol>
+    <div class="rail">
+      <button data-op="0" aria-label="Nueva capa"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button><button data-op="1" aria-label="Duplicar capa"><svg class="i" aria-hidden="true"><use href="#i-copy"/></svg></button><button data-op="5" aria-label="Subir capa"><svg class="i" aria-hidden="true"><use href="#i-up"/></svg></button><button data-op="6" aria-label="Bajar capa"><svg class="i" aria-hidden="true"><use href="#i-down"/></svg></button>
+      <button data-op="4" aria-label="Unir con la de abajo"><svg class="i" aria-hidden="true"><use href="#i-merge"/></svg></button><button data-op="3" aria-label="Vaciar capa"><svg class="i" aria-hidden="true"><use href="#i-clear"/></svg></button><button data-op="2" aria-label="Eliminar capa"><svg class="i" aria-hidden="true"><use href="#i-trash"/></svg></button>
+    </div>
   </div>
+  <div class="tabs"><button id="clipping" aria-pressed="false">Recorte</button><button id="alphaLock" aria-pressed="false">Bloquear alfa</button>
+    <select id="blend" aria-label="Modo de mezcla"><option value="0">Normal</option><option value="1">Multiplicar</option><option value="2">Trama</option><option value="3">Añadir</option><option value="4">Superponer</option><option value="5">Luz suave</option><option value="6">Oscurecer</option><option value="7">Aclarar</option></select></div>
+  <label class="slider">Opacidad <input id="layerOpacity" type="range" min="0" max="100"><output id="layerOpacityOut"></output></label>
 </section>
 
 <section class="sheet" id="sheet-file" hidden>

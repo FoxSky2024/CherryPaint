@@ -1,4 +1,4 @@
-use cherrypaint::ffi::*;
+use rustpaint::ffi::*;
 
 fn out() -> Vec<u8> {
     unsafe { std::slice::from_raw_parts(cp_out_ptr(), cp_out_len()).to_vec() }

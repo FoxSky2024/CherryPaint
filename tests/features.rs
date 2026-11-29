@@ -1,6 +1,6 @@
-use cherrypaint::brush::{preset, Library, PRESETS};
-use cherrypaint::engine::Engine;
-use cherrypaint::input::{Action, Phase, Tool, Touch};
+use rustpaint::brush::{preset, Library, PRESETS};
+use rustpaint::engine::Engine;
+use rustpaint::input::{Action, Phase, Tool, Touch};
 
 fn engine() -> Engine {
     let mut e = Engine::new(600, 400);
@@ -26,7 +26,7 @@ fn wobble(e: &Engine, from: u32, to: u32) -> (f32, f32) {
 fn zigzag(stabilizer: f32) -> Engine {
     let mut e = engine();
     e.brush.size = 3.0;
-    e.brush.stabilizer = stabilizer;
+    e.stabilizer = stabilizer;
     e.pointer_down(20.0, 200.0, 1.0);
     for i in 1..=100 {
         e.pointer_move(20.0 + i as f32 * 5.0, if i % 2 == 0 { 208.0 } else { 192.0 }, 1.0);
@@ -47,7 +47,7 @@ fn el_estabilizador_no_depende_de_cuantos_eventos_manda_el_telefono() {
     let run = |steps: u32| {
         let mut e = engine();
         e.brush.size = 3.0;
-        e.brush.stabilizer = 0.8;
+        e.stabilizer = 0.8;
         e.pointer_down(20.0, 100.0, 1.0);
         for i in 1..=steps {
             e.pointer_move(20.0 + 300.0 * i as f32 / steps as f32, 100.0, 1.0);
@@ -204,7 +204,7 @@ fn una_biblioteca_danada_se_rechaza() {
 fn el_pincel_elegido_y_la_biblioteca_sobreviven_al_cambiar_de_lienzo() {
     let mut e = engine();
     e.duplicate_brush("Mío");
-    e.replace_doc(cherrypaint::doc::Doc::new(100, 100));
+    e.replace_doc(rustpaint::doc::Doc::new(100, 100));
     assert_eq!(e.library.name(e.selected), "Mío");
 }
 
@@ -228,8 +228,101 @@ fn la_miniatura_de_galeria_conserva_las_lineas_finas() {
     e.pointer_down(0.0, 500.0, 1.0);
     e.pointer_move(2000.0, 500.0, 1.0);
     e.pointer_up();
-    let (w, h, px) = cherrypaint::export::thumbnail(&e.doc, 256);
+    let (w, h, px) = rustpaint::export::thumbnail(&e.doc, 256);
     assert_eq!((w, h), (256, 128));
     assert!(px.chunks(4).any(|c| c[0] < 235), "la línea debe verse");
     assert_eq!(&px[..4], &[255, 255, 255, 255]);
+}
+
+#[test]
+fn el_estabilizador_es_global() {
+    let mut e = engine();
+    e.stabilizer = 0.6;
+    e.stabilize_after = true;
+    for i in 0..e.library.entries.len() {
+        e.select_brush(i);
+        assert_eq!((e.stabilizer, e.stabilize_after), (0.6, true));
+    }
+    e.replace_doc(rustpaint::doc::Doc::new(50, 50));
+    assert_eq!((e.stabilizer, e.stabilize_after), (0.6, true));
+}
+
+#[test]
+fn al_maximo_el_estabilizador_se_nota_mucho() {
+    assert!(wobble(&zigzag(0.5), 200, 400).1 <= 1.5, "a la mitad ya casi no tiembla");
+    // Una esquina en ángulo recto queda claramente redondeada.
+    let mut e = engine();
+    e.brush.size = 3.0;
+    e.stabilizer = 1.0;
+    e.pointer_down(50.0, 80.0, 1.0);
+    for i in 1..=50 {
+        e.pointer_move(50.0 + i as f32 * 5.0, 80.0, 1.0);
+    }
+    for i in 1..=50 {
+        e.pointer_move(300.0, 80.0 + i as f32 * 5.0, 1.0);
+    }
+    e.pointer_up();
+    let near_corner = (272..=303).any(|x| {
+        (77..=108).any(|y| (x - 300i32).abs() < 20 && (y - 80i32).abs() < 20 && e.doc.layers[0].pixel(&e.doc, x as u32, y as u32)[3] > 128)
+    });
+    assert!(!near_corner);
+}
+
+/// Zigzag en modo "al terminar", sin levantar todavía el dedo.
+fn pending_zigzag(e: &mut Engine) {
+    e.brush.size = 3.0;
+    e.stabilizer = 0.6;
+    e.stabilize_after = true;
+    e.pointer_down(20.0, 200.0, 1.0);
+    for i in 1..=100 {
+        e.pointer_move(20.0 + i as f32 * 5.0, if i % 2 == 0 { 208.0 } else { 192.0 }, 1.0);
+    }
+}
+
+#[test]
+fn al_terminar_se_ve_el_trazo_real_y_se_corrige_al_soltar() {
+    let mut e = engine();
+    pending_zigzag(&mut e);
+    assert!(wobble(&e, 200, 400).1 > 4.0, "mientras se dibuja no hay retraso ni correccion");
+    assert_eq!(e.doc.layers[0].pixel(&e.doc, 519, 207)[3], 255);
+    e.pointer_up();
+    assert!(wobble(&e, 200, 400).1 < 2.0);
+    // Conserva el principio y el final exactos.
+    assert_eq!(e.doc.layers[0].pixel(&e.doc, 20, 200)[3], 255);
+    assert_eq!(e.doc.layers[0].pixel(&e.doc, 519, 208)[3], 255);
+    // Cuenta como un solo trazo.
+    e.undo();
+    assert_eq!(e.doc.allocated_tiles(), 0);
+    assert!(!e.can_undo());
+    e.redo();
+    assert!(wobble(&e, 200, 400).1 < 2.0);
+}
+
+#[test]
+fn al_terminar_funciona_con_espejo_borrador_y_cancelar() {
+    let mut e = engine();
+    e.mirror = true;
+    pending_zigzag(&mut e);
+    e.pointer_cancel();
+    assert_eq!(e.doc.allocated_tiles(), 0);
+    pending_zigzag(&mut e);
+    e.pointer_up();
+    let painted = e.doc.layers[0].pixel(&e.doc, 300, 200)[3];
+    assert_eq!(painted, 255);
+    e.select_brush(preset("Borrador"));
+    pending_zigzag(&mut e);
+    e.brush.size = 3.0;
+    e.pointer_up();
+    e.undo();
+    assert_eq!(e.doc.layers[0].pixel(&e.doc, 300, 200)[3], 255);
+}
+
+#[test]
+fn al_terminar_un_toque_sin_movimiento_deja_un_punto() {
+    let mut e = engine();
+    e.stabilizer = 1.0;
+    e.stabilize_after = true;
+    e.pointer_down(100.0, 100.0, 1.0);
+    e.pointer_up();
+    assert_eq!(e.doc.layers[0].pixel(&e.doc, 100, 100)[3], 255);
 }

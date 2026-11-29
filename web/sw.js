@@ -1,6 +1,6 @@
 // Primero la red (para recibir actualizaciones); sin conexión, la copia local.
-const CACHE = 'cherrypaint-v3';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'cherrypaint.wasm', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
+const CACHE = 'rustpaint-v4';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'rustpaint.wasm', 'manifest.webmanifest', 'icon.svg', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES)).then(() => self.skipWaiting()));

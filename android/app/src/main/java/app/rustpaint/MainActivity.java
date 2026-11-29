@@ -1,4 +1,4 @@
-package app.cherrypaint;
+package app.rustpaint;
 
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
@@ -65,7 +65,7 @@ public class MainActivity extends Activity {
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
                 if (fileCallback != null) fileCallback.onReceiveValue(null);
                 fileCallback = callback;
-                // Android no conoce la extensión .cherry, así que se permite cualquier archivo.
+                // Android no conoce la extensión .rustpaint, así que se permite cualquier archivo.
                 Intent intent = new Intent(Intent.ACTION_GET_CONTENT)
                         .addCategory(Intent.CATEGORY_OPENABLE)
                         .setType("*/*");
@@ -80,7 +80,7 @@ public class MainActivity extends Activity {
 
             @Override
             public boolean onConsoleMessage(ConsoleMessage message) {
-                Log.i("CherryPaint", message.message());
+                Log.i("RustPaint", message.message());
                 return true;
             }
         });
@@ -126,7 +126,7 @@ public class MainActivity extends Activity {
     @SuppressWarnings("deprecation")
     public void onBackPressed() {
         // La interfaz decide: cerrar un panel, volver a la galería o salir.
-        web.evaluateJavascript("Boolean(window.cherryBack && window.cherryBack())", handled -> {
+        web.evaluateJavascript("Boolean(window.appBack && window.appBack())", handled -> {
             if (!"true".equals(handled)) finish();
         });
     }
@@ -134,7 +134,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onPause() {
         // Autoguardado antes de pasar a segundo plano.
-        web.evaluateJavascript("window.cherryAutosave && window.cherryAutosave()", null);
+        web.evaluateJavascript("window.appAutosave && window.appAutosave()", null);
         super.onPause();
     }
 
@@ -151,7 +151,7 @@ public class MainActivity extends Activity {
             values.put(MediaStore.MediaColumns.DISPLAY_NAME, name);
             values.put(MediaStore.MediaColumns.MIME_TYPE, type);
             values.put(MediaStore.MediaColumns.RELATIVE_PATH,
-                    (image ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_DOWNLOADS) + "/CherryPaint");
+                    (image ? Environment.DIRECTORY_PICTURES : Environment.DIRECTORY_DOWNLOADS) + "/RustPaint");
             values.put(MediaStore.MediaColumns.IS_PENDING, 1);
             Uri collection = image
                     ? MediaStore.Images.Media.EXTERNAL_CONTENT_URI
@@ -161,7 +161,7 @@ public class MainActivity extends Activity {
                 target = resolver.insert(collection, values);
                 stream = target == null ? null : resolver.openOutputStream(target);
             } catch (IOException | RuntimeException e) {
-                Log.e("CherryPaint", "No se pudo crear el archivo", e);
+                Log.e("RustPaint", "No se pudo crear el archivo", e);
             }
             if (stream == null) abort();
             return stream != null;
@@ -174,7 +174,7 @@ public class MainActivity extends Activity {
                 stream.write(Base64.decode(base64, Base64.DEFAULT));
                 return true;
             } catch (IOException | RuntimeException e) {
-                Log.e("CherryPaint", "No se pudo escribir", e);
+                Log.e("RustPaint", "No se pudo escribir", e);
                 abort();
                 return false;
             }
@@ -192,7 +192,7 @@ public class MainActivity extends Activity {
                 target = null;
                 return true;
             } catch (IOException | RuntimeException e) {
-                Log.e("CherryPaint", "No se pudo terminar", e);
+                Log.e("RustPaint", "No se pudo terminar", e);
                 abort();
                 return false;
             }

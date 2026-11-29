@@ -1,8 +1,8 @@
-use cherrypaint::brush::{preset, Kind, PRESETS};
-use cherrypaint::color::{hsv_to_rgb, rgb_to_hsv};
-use cherrypaint::doc::{Blend, Doc, TILE};
-use cherrypaint::engine::Engine;
-use cherrypaint::export;
+use rustpaint::brush::{preset, Kind, PRESETS};
+use rustpaint::color::{hsv_to_rgb, rgb_to_hsv};
+use rustpaint::doc::{Blend, Doc, TILE};
+use rustpaint::engine::Engine;
+use rustpaint::export;
 
 fn engine(w: u32, h: u32) -> Engine {
     let mut e = Engine::new(w, h);
@@ -113,7 +113,7 @@ fn la_simetria_pinta_en_espejo() {
 #[test]
 fn el_estabilizador_llega_hasta_el_punto_final() {
     let mut e = engine(400, 200);
-    e.brush.stabilizer = 0.9;
+    e.stabilizer = 0.9;
     line(&mut e, (20.0, 100.0), (350.0, 100.0));
     assert_eq!(alpha(&e, 348, 100), 255);
 }

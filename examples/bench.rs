@@ -1,5 +1,5 @@
 //! Tiempos en lienzos grandes: `cargo run --release --example bench`
-use cherrypaint::{brush::preset, engine::Engine, export};
+use rustpaint::{brush::preset, engine::Engine, export};
 use std::time::Instant;
 
 fn main() {

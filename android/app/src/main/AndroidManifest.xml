@@ -2,7 +2,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- Sin permisos: la app no usa internet y guarda mediante MediaStore. -->
     <application
-        android:label="CherryPaint"
+        android:label="RustPaint"
         android:icon="@drawable/icon"
         android:allowBackup="true"
         android:hardwareAccelerated="true"

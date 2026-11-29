@@ -459,8 +459,13 @@ pub fn psd(doc: &Doc) -> Vec<u8> {
             Blend::Multiply => b"mul ",
             Blend::Screen => b"scrn",
             Blend::Add => b"lddg",
+            Blend::Overlay => b"over",
+            Blend::SoftLight => b"sLit",
+            Blend::Darken => b"dark",
+            Blend::Lighten => b"lite",
         });
-        records.extend_from_slice(&[(l.opacity * 255.0).round() as u8, 0, if l.visible { 0 } else { 2 }, 0]);
+        let flags = (if l.visible { 0 } else { 2 }) | l.alpha_lock as u8;
+        records.extend_from_slice(&[(l.opacity * 255.0).round() as u8, l.clipping as u8, flags, 0]);
         let name = format!("Capa {}", n + 1);
         let mut pascal = vec![name.len() as u8];
         pascal.extend_from_slice(name.as_bytes());
@@ -517,8 +522,9 @@ pub fn psd(doc: &Doc) -> Vec<u8> {
     out
 }
 
-// ---- Proyecto .cherry ----
+// ---- Proyecto .rustpaint ----
 
+// La firma interna se mantiene para abrir proyectos de versiones anteriores.
 const MAGIC: &[u8; 8] = b"CHERRY01";
 
 /// Guarda capas y ajustes. Los bloques van comprimidos por repeticiones (RLE).
@@ -529,7 +535,8 @@ pub fn save_project(doc: &Doc) -> Vec<u8> {
         put(&mut out, n);
     }
     for l in &doc.layers {
-        out.extend_from_slice(&[l.visible as u8, Blend::ALL.iter().position(|&b| b == l.blend).unwrap() as u8]);
+        let flags = l.visible as u8 | (l.alpha_lock as u8) << 1 | (l.clipping as u8) << 2;
+        out.extend_from_slice(&[flags, Blend::ALL.iter().position(|&b| b == l.blend).unwrap() as u8]);
         out.extend_from_slice(&l.opacity.to_le_bytes());
         put(&mut out, l.tiles.iter().flatten().count() as u32);
         for (i, t) in l.tiles.iter().enumerate() {
@@ -573,7 +580,7 @@ impl<'a> Reader<'a> {
 pub fn load_project(data: &[u8]) -> Result<Doc, &'static str> {
     let mut r = Reader(data);
     if r.take(8)? != MAGIC {
-        return Err("no es un proyecto de CherryPaint");
+        return Err("no es un proyecto de RustPaint");
     }
     let (w, h, count, active) = (r.u32()?, r.u32()?, r.u32()? as usize, r.u32()? as usize);
     let side = 1..=Doc::MAX_SIDE;
@@ -587,8 +594,10 @@ pub fn load_project(data: &[u8]) -> Result<Doc, &'static str> {
     let mut budget = (1usize << 30) / TILE_BYTES;
     for _ in 0..count {
         let mut l = doc.blank_layer();
-        let [visible, blend] = r.array()?;
-        l.visible = visible != 0;
+        let [flags, blend] = r.array()?;
+        l.visible = flags & 1 != 0;
+        l.alpha_lock = flags & 2 != 0;
+        l.clipping = flags & 4 != 0;
         l.blend = *Blend::ALL.get(blend as usize).ok_or("modo de mezcla desconocido")?;
         let opacity = f32::from_le_bytes(r.array()?);
         l.opacity = if opacity.is_finite() { opacity.clamp(0.0, 1.0) } else { 1.0 };
